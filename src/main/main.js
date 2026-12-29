@@ -147,6 +147,8 @@ const api = {
   link: url => web(url), copy: text => clipboard.writeText(String(text)),
   // Terminal
   termOpen: o => openTerm(o), termWrite: (id, d) => terms.get(id)?.write(d), termSize: (id, c, r) => { if (c > 1 && r > 1) terms.get(id)?.resize(c, r); }, termClose: id => { terms.get(id)?.kill(); terms.delete(id); },
+  // A picture of the window for the big animations of the effort slider. It never leaves the app.
+  snapshot: async () => 'data:image/jpeg;base64,' + (await win.webContents.capturePage()).toJPEG(94).toString('base64'),
   // Windows voice typing (Win+H) writes straight into the active text field
   dictate: () => { spawn('powershell.exe', ['-NoProfile', '-Command', "$k=Add-Type -PassThru -Name K -Namespace J -MemberDefinition '[DllImport(\"user32.dll\")] public static extern void keybd_event(byte v,byte s,uint f,System.UIntPtr e);';$z=[UIntPtr]::Zero;$k::keybd_event(0x5B,0,0,$z);$k::keybd_event(0x48,0,0,$z);$k::keybd_event(0x48,0,2,$z);$k::keybd_event(0x5B,0,2,$z)"], { windowsHide: true, stdio: 'ignore' }); },
 };

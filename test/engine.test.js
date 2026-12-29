@@ -53,6 +53,14 @@ test('permission, stop and queue', async () => {
   const z = await eng.create({ acc: A.id }); await eng.send(z.id, { text: 'slowly' }); await until(() => eng.runs.get(z.id)?.live.size, 'running');
   eng.interrupt(z.id); await idle(z); assert.ok(texts(z).includes('stop:user') && texts(z).includes('text:working'));
 });
+test('ultracode: only with a fitting model, and results from the background are not lost', async () => {
+  const s = await eng.create({ acc: A.id, ultra: true }); await eng.send(s.id, { text: 'workflow please' }); await idle(s);
+  const t = texts(s); assert.ok(t.some(x => x.startsWith('text:Started.') && x.includes('"ultracode":true')), t.join('\n')); assert.ok(t.includes('text:Both agents are done.'), t.join('\n')); assert.equal(t.filter(x => x.startsWith('turn')).length, 1);
+  const e = await eng.create({ acc: A.id }); await eng.send(e.id, { text: 'workflow early' }); await idle(e); assert.ok(texts(e).includes('text:Both agents are done.'), 'finished while the answer was still being written');
+  eng.update(s.id, { ultra: false }); await eng.send(s.id, { text: 'workflow again' }); await idle(s); assert.ok(!texts(s).filter(x => x.startsWith('text:Started.')).at(-1).includes('ultracode'));
+  const chat = await eng.create({ kind: 'chat', acc: A.id, ultra: true }); assert.equal(eng.ultraFor(chat, A), false);
+  const z = await eng.create({ acc: A.id }); await eng.send(z.id, { text: 'workflow forever' }); await until(() => texts(z).some(x => x.startsWith('text:Started.')), 'start'); await sleep(150); assert.ok(eng.runs.has(z.id), 'still running'); eng.interrupt(z.id); await idle(z); assert.ok(texts(z).includes('stop:user'));
+});
 test('a deleted chat does not come back through the import', async () => {
   const s = await eng.create({}); await eng.send(s.id, { text: 'Hello' }); await idle(s); const ids = Object.values(s.threads).map(x => x.id); assert.ok(ids.length);
   eng.remove(s.id); assert.ok(ids.every(id => eng.config.hidden.includes(id)), 'the transcripts of the deleted chat stay hidden');

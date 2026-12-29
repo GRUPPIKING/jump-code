@@ -4,7 +4,7 @@ const { lineProcess } = require('../rpc'), { envFor, findCli } = require('../cli
 
 const { t } = require('../i18n');
 const MODES = { ask: 'manual', edits: 'acceptEdits', plan: 'plan', auto: 'auto', full: 'bypassPermissions' };
-const IDLE_MS = 10 * 60000;
+const IDLE_MS = 10 * 60000, LATE_MS = Number(process.env.JUMPCODE_LATE) || 5000; // a follow-up turn starts right away
 const base = f => path.basename(String(f || ''));
 
 function describe(name, i = {}) {
@@ -19,6 +19,7 @@ function describe(name, i = {}) {
     case 'WebSearch': return is('web', t`Searches the web: ${i.query || ''}`);
     case 'WebFetch': return is('web', t`Reads ${i.url || ''}`);
     case 'Task': case 'Agent': return is('agent', i.description || t('subagent'));
+    case 'Workflow': return is('agent', i.description || t('Workflow with several agents'));
     case 'Skill': return is('skill', `Skill ${i.skill || i.command || ''}`);
     case 'AskUserQuestion': return is('ask', t('Asks you'));
     case 'ExitPlanMode': return is('plan', t('Presented a plan'));
@@ -71,12 +72,14 @@ class Claude {
     } finally { proc.kill(); }
   }
 
-  run({ session, thread, cwd, input, attachments, model, effort, mode, system, plugins, addDir, pc }, cb) {
+  run({ session, thread, cwd, input, attachments, model, effort, ultra, mode, system, plugins, addDir, pc }, cb) {
     const st = { cb, tools: new Map(), live: new Map(), tasks: this.tasks.get(session.id) || new Map(), done: null };
     this.tasks.set(session.id, st.tasks);
     const args = ['--include-partial-messages', '--permission-prompt-tool', 'stdio', '--allow-dangerously-skip-permissions', '--append-system-prompt', system];
     if (model && model !== 'default') args.push('--model', model);
     if (effort) args.push('--effort', effort);
+    // Only for this process: the settings of the user stay as they are.
+    if (ultra) args.push('--settings', JSON.stringify({ enableWorkflows: true, ultracode: true }));
     if (addDir) args.push('--add-dir', addDir);
     // A plain chat gets web search only: no files, commands, plugins, hooks or MCP servers.
     if (session.kind === 'chat') args.push('--safe-mode', '--strict-mcp-config', '--tools', 'WebSearch,WebFetch', '--allowedTools', 'WebSearch,WebFetch');
@@ -148,7 +151,11 @@ class Claude {
       if (m.subtype === 'api_retry' && m.usage_limit) return this.hitLimit(entry, m.usage_limit.resets_at, m.usage_limit.rate_limit_type);
       if (m.subtype === 'api_retry') cb.status?.(t`Retrying the connection (${m.attempt}/${m.max_retries})`);
       if (m.subtype === 'compact_boundary') cb.upsert({ id: randomUUID(), type: 'notice', text: t('The conversation was compacted to make room.') });
-      if (m.subtype === 'init' && m.model) cb.model?.(m.model);
+      if (m.subtype === 'init') { clearTimeout(st.wait); st.news = false; if (m.model) cb.model?.(m.model); }
+      // Workflows and agents can keep working after the answer. Their result arrives as another turn of the same request.
+      if (m.subtype === 'background_tasks_changed') { st.background = (m.tasks || []).filter(x => /workflow|agent/.test(x.task_type)).length; if (st.held && !st.background) { clearTimeout(st.wait); st.wait = setTimeout(() => st.done?.(st.held), LATE_MS); } }
+      if (m.subtype === 'task_notification') st.news = true; // Claude Code reports it in a new turn, even if it finished while the answer was still being written
+      if (m.subtype === 'task_progress' && m.description) cb.status?.(m.description);
       return;
     }
     if (m.type === 'result') {
@@ -157,7 +164,9 @@ class Claude {
       if (st.auth) return st.done({ auth: true, error: st.auth });
       entry.proc.control({ subtype: 'get_context_usage', mode: 'summary' }).then(c => cb.context?.({ used: c.totalTokens, max: c.maxTokens }), () => {});
       const err = m.is_error && !st.interrupted ? (m.errors?.join('\n') || m.result || 'Unknown error') : null;
-      st.done({ ok: !err && !st.interrupted, error: err, interrupted: st.interrupted, ms: m.duration_ms, tokens: (m.usage?.input_tokens || 0) + (m.usage?.output_tokens || 0) });
+      const end = { ok: !err && !st.interrupted, error: err, interrupted: st.interrupted, ms: m.duration_ms, tokens: (st.held?.tokens || 0) + (m.usage?.input_tokens || 0) + (m.usage?.output_tokens || 0) };
+      if (end.ok && (st.background || st.news)) { st.held = end; if (!st.background) st.wait = setTimeout(() => st.done?.(end), LATE_MS); return cb.status?.(t('Agents are working in the background')); }
+      clearTimeout(st.wait); st.done(end);
     }
   }
 
@@ -233,6 +242,7 @@ class Claude {
   interrupt(sid) {
     const e = this.procs.get(sid); if (!e?.st.done) return;
     e.st.interrupted = true;
+    if (e.st.held) { clearTimeout(e.st.wait); this.drop(e); return e.st.done({ interrupted: true }); } // nothing answers between two turns
     e.proc.control({ subtype: 'interrupt' }).catch(() => {});
     setTimeout(() => { if (e.st.interrupted && e.st.done) { this.drop(e); e.st.done?.({ interrupted: true }); } }, 6000);
   }

@@ -18,6 +18,8 @@ function resetFrom(text, now = Date.now()) {
   return sum ? now + sum : null;
 }
 
+const thinking = r => r?.configOptions?.find(o => o.category === 'thought_level'), choices = o => (o.options || []).flatMap(x => x.options || [x]).map(x => x.value);
+
 /** One running agent program. */
 class Agent {
   constructor(account, hooks) { this.account = account; this.hooks = hooks; this.sessions = new Map(); this.info = new Map(); }
@@ -58,6 +60,14 @@ class Agent {
     return { current: r.models?.currentModelId, list: (r.models?.availableModels || []).map(m => ({ id: m.modelId, name: m.name, desc: m.description || '', efforts: [] })) };
   }
 
+  /** Thinking levels exist per model and are only visible after selecting it, so every model is selected once. No request is sent to a model. */
+  async levels(r) {
+    const m = this.modelsOf(r); if (this.account.provider !== 'opencode' || !r.configOptions) return m;
+    const end = Date.now() + 15000, ask = value => this.rpc.request('session/set_config_option', { sessionId: r.sessionId, configId: 'model', value }, 10000);
+    for (const x of m.list) { if (Date.now() > end) break; try { const o = thinking(await ask(x.id)); if (o) { x.efforts = choices(o).filter(v => v !== 'default'); x.effort = o.currentValue; } } catch { break; } }
+    return m;
+  }
+
   /** Official usage endpoint of OpenCode Go. Gemini does not report what is left, so requests are counted instead. */
   async usage() {
     const a = this.account;
@@ -72,7 +82,7 @@ class Agent {
   }
   async login() { const rpc = await this.connect(); return { done: rpc.request('authenticate', { methodId: 'oauth-personal' }, 300000), cancel: () => this.dispose() }; }
 
-  async run({ session, thread, cwd, input, attachments, model, mode, system, skillRoots, pc }, cb) {
+  async run({ session, thread, cwd, input, attachments, model, effort, mode, system, skillRoots, pc }, cb) {
     let rpc, id = thread.id, fresh = false;
     const mcp = pc ? [{ name: 'pc', command: pc.command, args: pc.args, env: Object.entries(pc.env).map(([name, value]) => ({ name, value })) }] : [];
     try {
@@ -89,8 +99,12 @@ class Agent {
     const info = this.info.get(id) || {}, cur = this.modelsOf(info);
     try {
       if (model && model !== info._model && cur.list.some(m => m.id === model)) {
-        await rpc.request(...(info.configOptions ? ['session/set_config_option', { sessionId: id, configId: 'model', value: model }] : ['session/set_model', { sessionId: id, modelId: model }]));
-        info._model = model;
+        const set = await rpc.request(...(info.configOptions ? ['session/set_config_option', { sessionId: id, configId: 'model', value: model }] : ['session/set_model', { sessionId: id, modelId: model }]));
+        info._model = model; if (set?.configOptions) info.configOptions = set.configOptions;
+      }
+      const level = thinking(info);
+      if (effort && level && level.currentValue !== effort && choices(level).includes(effort)) {
+        const set = await rpc.request('session/set_config_option', { sessionId: id, configId: level.id, value: effort }); if (set?.configOptions) info.configOptions = set.configOptions;
       }
       await this.applyMode(id, mode);
     } catch (e) { cb.upsert({ id: randomUUID(), type: 'notice', text: t`Could not set the model or mode: ${e.message}` }); }
@@ -167,7 +181,7 @@ class Acp {
   async probe() {
     const a = this.account, agent = this.asking || new Agent(a, this.hooks), usage = await agent.usage().catch(() => null);
     if (!this.models) {
-      try { this.models = agent.modelsOf(await agent.open(store.HOME)); }
+      try { this.models = await agent.levels(await agent.open(store.HOME)); }
       catch (e) { if (e.code === 'NOCLI') throw e; return { loggedIn: false, error: e.message }; }
       finally { agent.dispose(); }
     }

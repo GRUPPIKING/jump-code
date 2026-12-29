@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.2.0
+
+New
+- Big animations for the effort slider. ChatGPT: a black hole swallows the window and shows a face that blinks twice. Claude: everything burns, and the bot coughs and sweats. OpenCode: the interface turns into falling code. Low levels stay small, the top level takes the whole window, Esc skips it
+- Gemini has no levels, so its twin animation plays when you switch to it
+- The sliders themselves: smoke and flames, a black hole as the thumb, falling code
+- Ultracode button for Claude models with the level xhigh
+- Effort slider for OpenCode models that offer thinking levels
+
+Fixed
+- Results of workflows and agents that finish in the background are no longer lost
+- The seasons ran about three times too fast and the bot walked without moving its legs
+
 ## 1.1.2
 
 Fixed

@@ -112,7 +112,7 @@ class Engine extends EventEmitter {
   async create(o) {
     const id = randomUUID().slice(0, 13), project = this.projects.find(p => p.id === o.project);
     let cwd = o.cwd || project?.folder || null;
-    const s = { id, kind: o.kind || 'code', title: o.title || t('New session'), named: !!o.title, cwd, folder: cwd, project: project?.id || null, acc: o.acc || this.config.acc, models: {}, efforts: {}, mode: o.mode || this.config.mode, threads: {}, files: [], seq: 0, created: Date.now(), updated: Date.now(), state: 'idle' };
+    const s = { id, kind: o.kind || 'code', title: o.title || t('New session'), named: !!o.title, cwd, folder: cwd, project: project?.id || null, acc: o.acc || this.config.acc, models: {}, efforts: {}, mode: o.mode || this.config.mode, ultra: !!o.ultra, threads: {}, files: [], seq: 0, created: Date.now(), updated: Date.now(), state: 'idle' };
     if (!cwd) { cwd = s.cwd = store.p('workspaces', id, 'files'); s.folder = null; fs.mkdirSync(cwd, { recursive: true }); }
     if (o.model !== undefined && o.model !== null) s.models[s.acc] = o.model; if (o.effort) s.efforts[s.acc] = o.effort;
     if (o.worktree && s.folder) { const w = await git.worktree(s.folder, id); s.cwd = w.dir; s.branch = w.branch; }
@@ -120,7 +120,7 @@ class Engine extends EventEmitter {
   }
   update(id, p) {
     const s = this.get(id), patch = {};
-    for (const k of ['title', 'pinned', 'archived', 'unread', 'mode', 'acc', 'project']) if (k in p) patch[k] = p[k];
+    for (const k of ['title', 'pinned', 'archived', 'unread', 'mode', 'acc', 'project', 'ultra']) if (k in p) patch[k] = p[k];
     if ('title' in p) patch.named = true;
     if (p.model !== undefined) s.models[p.acc || s.acc] = p.model;
     if (p.effort !== undefined) s.efforts[p.acc || s.acc] = p.effort;
@@ -269,8 +269,11 @@ class Engine extends EventEmitter {
     if (next.length && end === 'idle' && !run.stopped) { await this.send(s.id, next[0]); const r2 = this.runs.get(s.id); if (r2) { r2.queue.push(...next.slice(1).map(q => ({ qid: randomUUID(), ...q }))); this.touch(s, {}); } }
   }
   modelFor(s, a) { return s.models[a.id] ?? a.model ?? null; }
+  modelInfo(s, a) { const id = this.modelFor(s, a) || a.models?.find(m => m.isDefault)?.id || 'default'; return a.models?.find(x => x.id === id); }
+  /** Ultracode is a switch of Claude Code and needs a model with the level xhigh. */
+  ultraFor(s, a) { return !!s.ultra && s.kind !== 'chat' && a.provider === 'claude' && !!this.modelInfo(s, a)?.efforts?.includes('xhigh'); }
   effortFor(s, a) {
-    const want = s.efforts[a.id] ?? a.effort ?? null, id = this.modelFor(s, a) || a.models?.find(m => m.isDefault)?.id || 'default', m = a.models?.find(x => x.id === id);
+    const want = s.efforts[a.id] ?? a.effort ?? null, m = this.modelInfo(s, a);
     return want && (!m || m.efforts?.includes(want)) ? want : null;
   }
   system(s) {
@@ -283,7 +286,7 @@ class Engine extends EventEmitter {
   }
   job(s, acc, input, attachments) {
     const own = plugins.forAccount(acc);
-    return { session: s, thread: s.threads[acc.id] || {}, cwd: s.cwd, input, attachments, model: this.modelFor(s, acc), effort: this.effortFor(s, acc), mode: s.kind === 'chat' && !['claude', 'codex'].includes(acc.provider) ? 'plan' : s.kind === 'chat' ? 'ask' : s.mode, system: this.system(s), plugins: s.kind === 'chat' ? [] : own.dirs, skillRoots: own.skillRoots, addDir: store.p('workspaces', s.id), pc: this.pcServer(s) };
+    return { session: s, thread: s.threads[acc.id] || {}, cwd: s.cwd, input, attachments, model: this.modelFor(s, acc), effort: this.effortFor(s, acc), ultra: this.ultraFor(s, acc), mode: s.kind === 'chat' && !['claude', 'codex'].includes(acc.provider) ? 'plan' : s.kind === 'chat' ? 'ask' : s.mode, system: this.system(s), plugins: s.kind === 'chat' ? [] : own.dirs, skillRoots: own.skillRoots, addDir: store.p('workspaces', s.id), pc: this.pcServer(s) };
   }
   /** "/plugin:skill text": Claude and Codex understand skills themselves, the others are pointed to the file. */
   useSkill(acc, text) {

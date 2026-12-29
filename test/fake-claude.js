@@ -11,7 +11,7 @@ rl.createInterface({ input: process.stdin }).on('line', l => {
   const m = JSON.parse(l), c = cfg();
   if (m.type === 'control_request') {
     const s = m.request.subtype;
-    if (s === 'initialize') return res(m, { account: { email: c.email, subscriptionType: 'pro' }, commands: [{ name: 'compact', description: 'x' }], models: [{ value: 'default', displayName: 'Default', description: 'Fake', supportedEffortLevels: ['low', 'high'] }] });
+    if (s === 'initialize') return res(m, { account: { email: c.email, subscriptionType: 'pro' }, commands: [{ name: 'compact', description: 'x' }], models: [{ value: 'default', displayName: 'Default', description: 'Fake', supportedEffortLevels: ['low', 'medium', 'high', 'xhigh', 'max'] }] });
     if (s === 'get_usage') return res(m, { subscription_type: 'pro', rate_limits: { five_hour: { utilization: c.used, resets_at: c.used ? new Date((c.reset || reset) * 1000).toISOString() : null }, seven_day: { utilization: c.week || 10, resets_at: new Date((reset + 86400) * 1000).toISOString() } } });
     if (s === 'interrupt') { res(m, {}); return out({ type: 'result', subtype: 'error_during_execution', is_error: true, errors: [] }); }
     return res(m, {});
@@ -32,6 +32,13 @@ rl.createInterface({ input: process.stdin }).on('line', l => {
   if (/permission/i.test(said) && !/<handover>/.test(said)) {
     waitingPerm = r => { done(r.behavior === 'allow' ? 'allowed' : 'denied'); out({ type: 'result', subtype: 'success', is_error: false }); };
     return out({ type: 'control_request', request_id: 'p1', request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'dir' }, tool_use_id: 'x', permission_suggestions: [{}] } });
+  }
+  if (/^workflow/.test(said.trim()) || /\nworkflow/.test(said)) { // answers at once, the result follows as a second turn
+    const sys = o => out({ type: 'system', ...o }), ok = () => out({ type: 'result', subtype: 'success', is_error: false, usage: { input_tokens: 5, output_tokens: 5 } });
+    sys({ subtype: 'background_tasks_changed', tasks: [{ task_id: 'w', task_type: 'local_workflow' }, { task_id: 'b', task_type: 'local_bash' }] }); if (/early/.test(said)) { sys({ subtype: 'task_notification' }); sys({ subtype: 'background_tasks_changed', tasks: [] }); } done('Started. ' + process.argv.join(' ')); ok();
+    if (/early/.test(said)) return void setTimeout(() => { sys({ subtype: 'init', model: 'fake' }); done('Both agents are done.'); ok(); }, 200);
+    if (/forever/.test(said)) return;
+    return void setTimeout(() => { sys({ subtype: 'task_notification' }); sys({ subtype: 'background_tasks_changed', tasks: [{ task_id: 'b', task_type: 'local_bash' }] }); sys({ subtype: 'init', model: 'fake' }); done('Both agents are done.'); ok(); }, 300);
   }
   if (/slowly/.test(said)) return text('working');
   text('Done by ' + c.email); done('Done by ' + c.email); out({ type: 'result', subtype: 'success', is_error: false, usage: { input_tokens: 5, output_tokens: 5 } });

@@ -66,6 +66,13 @@ function world(canvas, find) {
 
   const heap = (x, y, n, ink) => { n = Math.min(7, Math.ceil(n)); for (let r = 0, k = 0; r < n; r++) for (let i = 0; i < n - r + 1; i++) box(x - (n - r + 1) * 1.5 + i * 3, y - 3 - r * 3, 3, 3, ink(k++ + r)); };
 
+  // ---------- Fire above: the bot coughs in the smoke, afterwards it sweats ----------
+  const fit = { cough: 0, sweat: 0, puff: 0 }, SWEAT = 16;
+  const hack = now => { const p = now % 1.15; return p < .16 || (p > .26 && p < .42) ? 1 : 0; }; // two coughs, then a breath
+  const puffs = (x, y, dir, now) => { const on = hack(now); if (on && !fit.puff) for (let i = 0; i < 6; i++) bits.push({ x: x + dir * 12, y: y + R() * 5, vx: dir * (22 + R() * 38), vy: -8 - R() * 16, l: 0, m: .7 + R() * .6, c: ['#8d8983', '#a9a59e', '#6f6b66'][i % 3], s: 3 + R() * 3, gr: -26, drag: 1.6 }); fit.puff = on; };
+  const drops = (x, y, dt) => { if (R() < dt * 7) bits.push({ x: x + (R() < .5 ? -14 : 14), y, vx: (R() - .5) * 44, vy: -34 - R() * 24, l: 0, m: .8, c: R() < .5 ? '#6fc3ff' : '#b5e2ff', s: 3, gr: 230 }); };
+  w.cough = s => { fit.cough = s; if (JOB[w.name] && heights.length) bot = { x: top.x + top.w * .14, dir: 1, up: bot ? bot.up : 0, load: 0, laps: 0, st: 'cough', wait: 0, sweat: 0 }; };
+
   // ---------- The bot ----------
   const JOB = { newyear: 'shovel', winter: 'shovel', christmas: 'shovel', autumn: 'rake', halloween: 'rake', spring: 'water', easter: 'collect', valentine: 'love' };
   const mean = () => heights.reduce((a, b) => a + b, 0) / (heights.length || 1);
@@ -77,10 +84,12 @@ function world(canvas, find) {
     extra?.(flip);
   }
   function worker(dt, now) {
+    if (fit.cough) { fit.cough = Math.max(0, fit.cough - dt); const at = w.name === 'summer' ? top.x + .1 * top.w + 42 : bot?.x + 16; if (at) puffs(at, top.y - 24, 1, now); if (!fit.cough) fit.sweat = SWEAT; } else if (fit.sweat > 0) { fit.sweat -= dt; if (w.name === 'summer') drops(top.x + .1 * top.w + 42, top.y - 38, dt); }
     const job = JOB[w.name]; if (!job || !heights.length) return;
     if (!bot) { nextShow -= dt; const need = job === 'collect' ? things.filter(x => x.kind === 'egg').length >= 5 : ['shovel', 'rake'].includes(job) ? mean() > 3.4 : true; if (nextShow > 0 || !need) return; const dir = R() < .5 ? 1 : -1; bot = { x: dir > 0 ? top.x + 2 : top.x + top.w - 38, dir, up: 0, load: 0, laps: 0, st: 'rise', wait: 0 }; }
     const b = bot, walk = 46 + 10 * Math.sin(now * 5);
-    if (b.st === 'rise') { b.up += dt * 2.6; if (b.up >= 1) { b.up = 1; b.st = 'go'; } } else if (b.st === 'sink') { b.up -= dt * 2.2; if (b.up <= 0) { bot = null; nextShow = 7 + R() * 9; return; } }
+    if (b.sweat > 0) { b.sweat -= dt; drops(b.x + 16, top.y - 34, dt); }
+    if (b.st === 'cough') { b.up = Math.min(1, b.up + dt * 3); if (!fit.cough) { b.st = 'go'; b.laps = -1; b.sweat = SWEAT; } } else if (b.st === 'rise') { b.up += dt * 2.6; if (b.up >= 1) { b.up = 1; b.st = 'go'; } } else if (b.st === 'sink') { b.up -= dt * 2.2; if (b.up <= 0) { bot = null; nextShow = 7 + R() * 9; return; } }
     else if (b.st === 'wait') { b.wait -= dt; if (b.wait <= 0) { if (++b.laps > 1) b.st = 'sink'; else { b.dir *= -1; b.st = 'go'; } } }
     else {
       b.x += b.dir * walk * dt; const tip = b.x + (b.dir > 0 ? 46 : -12), c = Math.floor((tip - top.x) / COL);
@@ -93,7 +102,8 @@ function world(canvas, find) {
     }
     const moving = b.st === 'go', step = moving ? [0, 1, 0, 2][Math.floor(now * 7) % 4] : 0, floor = top.y + (1 - b.up) * 40, lift = moving ? 0 : Math.max(0, Math.sin(now * 5)) * 2;
     g.save(); g.beginPath(); g.rect(0, 0, W, top.y + 1); g.clip();
-    drawBot(b.x, floor - lift, b.dir, step, flip => {
+    const jerk = b.st === 'cough' ? hack(now) : 0;
+    drawBot(b.x + jerk * 3 * b.dir, floor - lift + jerk * 2, b.dir, step, flip => {
       const hx = flip ? b.x - 1 : b.x + 33, s = flip ? -1 : 1, push = moving ? Math.sin(now * 9) * 1.5 : 0, line = (a, y1, c, d, col, lw = 3) => { g.strokeStyle = col; g.lineWidth = lw; g.beginPath(); g.moveTo(a, y1); g.lineTo(c, d); g.stroke(); };
       if (job === 'shovel') { line(hx - s * 5, floor - 17, hx + s * 9 + push, floor - 3, '#9a6a3c'); box(flip ? hx - 15 + push : hx + 7 + push, floor - 9, 8, 9, '#c4ccd6'); heap(hx + s * 19 + push, floor, b.load / 9, () => light() ? '#c9d8e6' : '#f4f8fd'); }
       if (job === 'rake') { line(hx - s * 5, floor - 18, hx + s * 11 + push, floor - 3, '#9a6a3c'); for (let i = 0; i < 4; i++) box(hx + s * (7 + i * 3) + push, floor - 4, 2, 4, '#6d747c'); heap(hx + s * 21 + push, floor, b.load / 10, i => LEAF[i * 7 % 4]); }
@@ -147,10 +157,12 @@ function world(canvas, find) {
     } g.globalAlpha = 1;
   }
   function frame(now) {
-    raf = requestAnimationFrame(frame); const dt = Math.min(.05, (now - last) / 1000); if (dt < (document.hasFocus() || w.film ? .012 : .045)) return; // calmer while the window is in the background last = now; w.time += dt; look -= dt; if (look < 0) { look = .3; measure(); }
+    raf = requestAnimationFrame(frame); const dt = Math.min(.05, (now - last) / 1000); if (dt < (document.hasFocus() || w.film ? .012 : .045)) return; // calmer while the window is in the background
+    last = now; w.time += dt; look -= dt; if (look < 0) { look = .3; measure(); }
     g.clearRect(0, 0, W, H); if (!W || w.name === 'off') return; weather(dt, w.time); guests(dt, w.time); rabbit(dt, w.time); worker(dt, w.time); loose(dt, w.time);
   }
-  const ro = new ResizeObserver(measure); ro.observe(canvas); measure(); plant(); raf = requestAnimationFrame(frame); w.stop = () => { cancelAnimationFrame(raf); ro.disconnect(); }; return w;
+  const smoke = e => { w.cough(e.detail.s); const u = w.name === 'summer' ? .1 : .14; if (top.w) { const r = canvas.getBoundingClientRect(); e.detail.at = [r.left + top.x + u * top.w + (w.name === 'summer' ? 42 : 16), r.top + top.y - 18]; } }; addEventListener('smoke', smoke);
+  const ro = new ResizeObserver(measure); ro.observe(canvas); measure(); plant(); raf = requestAnimationFrame(frame); w.stop = () => { removeEventListener('smoke', smoke); cancelAnimationFrame(raf); ro.disconnect(); }; return w;
 }
 
 /** Sits behind the chat. `target` finds the element whose upper edge is the ground. */

@@ -1,6 +1,7 @@
 import { S, set, call, run, toast, go, html, t, useState, useEffect, useRef, useMemo, Component, Icon, Logo, AI, acc, plan, EFFORT, MODES, base, when, clock, dur, choice, niceModel, md, Pop, Diff, diffLines, count, greeting } from './lib.js';
 import { Head, theme } from './fx.js';
 import { Effort, effortName } from './effort.js';
+import { show as play } from './show.js';
 import { Season } from './season.js';
 
 // ================= Transcript =================
@@ -119,20 +120,25 @@ export function Todo({ items, busy }) {
 }
 
 // ================= AI picker =================
+const canUltra = (s, a, c) => a?.provider === 'claude' && (s ? s.kind : S.tab) !== 'chat' && !!c.model?.efforts?.includes('xhigh');
 const Bar = ({ v, p }) => html`<i class=${'bar ai-' + p}><i class=${v >= 90 ? 'hot' : ''} style=${`width:${v}%`}></i></i>`;
+// AIs without levels have no slider, so their animation runs when you switch to them: big once per start, then small.
+const met = new Set();
+function hello(x, r) { play(x.provider, met.has(x.provider) ? .7 : 1, r.left + 20, r.top + 12); met.add(x.provider); }
 export function AiPicker({ s, onClose, anchor }) {
   const cur = acc(s ? s.acc : S.draft.acc), [show, setShow] = useState(cur?.id), a = acc(show) || cur, c = choice(s, a), [more, setMore] = useState(false), [q, setQ] = useState('');
   const apply = (id, patch, e) => {
     const r = e?.currentTarget?.getBoundingClientRect?.(); if (id !== cur?.id) theme(acc(id)?.provider, r?.left + 20, r?.top + 12);
+    if (id !== cur?.id && r && ['gemini', 'opencode'].includes(acc(id)?.provider) && !choice(s, acc(id)).model?.efforts?.length) hello(acc(id), r);
     if (s) run('update', s.id, { acc: id, ...patch });
-    else { set({ draft: { ...S.draft, acc: id, models: { ...S.draft.models, ...(patch.model ? { [id]: patch.model } : {}) }, efforts: { ...S.draft.efforts, ...(patch.effort ? { [id]: patch.effort } : {}) } } }); run('config', { acc: id }); }
+    else { set({ draft: { ...S.draft, acc: id, ...('ultra' in patch ? { ultra: patch.ultra } : {}), models: { ...S.draft.models, ...(patch.model ? { [id]: patch.model } : {}) }, efforts: { ...S.draft.efforts, ...(patch.effort ? { [id]: patch.effort } : {}) } } }); run('config', { acc: id }); }
   };
   const std = a?.models?.find(m => m.id === 'default'), all = (a?.models || []).filter(m => m.id === c.id || !std || m === std || niceModel(m) !== niceModel(std)), list = all.filter(m => q ? (m.name + m.id).toLowerCase().includes(q.toLowerCase()) : more || !m.more || m.id === c.id).slice(0, 80);
   return html`<${Pop} onClose=${onClose} cls=${'ai-pop ' + anchor} label="Choose an AI">
     <div class="ai-l" role="listbox" aria-label="Accounts">${S.accounts.filter(x => x.enabled !== false).map(x => { const w = x.usage?.windows?.filter(y => !y.scope) || [], worst = Math.max(0, ...w.map(y => y.used)); return html`<button role="option" aria-selected=${x.id === cur?.id} class=${'ai-r ai-' + x.provider + (x.id === show ? ' see' : '') + (x.id === cur?.id ? ' on' : '')} onMouseEnter=${() => setShow(x.id)} onFocus=${() => setShow(x.id)} onClick=${e => apply(x.id, {}, e)}><${Logo} p=${x.provider} s=${20} /><span class="ai-n"><b>${x.name}</b><small>${x.loggedIn === false ? t('signed out') : x.limitedUntil ? t`empty, free ${when(x.limitedUntil)}` : [plan(x), x.email].filter(Boolean).join(' · ') || AI[x.provider]}</small>${w.length ? html`<${Bar} v=${worst} p=${x.provider} />` : null}</span>${x.id === cur?.id && html`<${Icon} n="check" s=${15} />`}</button>`; })}
       <button class="ai-add" onClick=${() => { onClose(); set({ adding: true }); }}><${Icon} n="plus" s=${15} />Add account</button></div>
     ${a && html`<div class="ai-m">${all.length > 14 && html`<input class="inp" placeholder="Search models" value=${q} onInput=${e => setQ(e.target.value)} />`}<div class="ai-ms" role="listbox" aria-label="Models">${list.map(m => html`<button role="option" aria-selected=${m.id === c.id} class=${'mod' + (m.id === c.id ? ' on' : '')} onClick=${e => apply(a.id, { model: m.id }, e)}><span><b>${niceModel(m)}</b><small>${m.id === 'default' ? t('Recommended') : m.desc}</small></span>${m.id === c.id && html`<${Icon} n="check" s=${15} />`}</button>`)}${!list.length && html`<p class="mute pad">${all.length ? t('No matches') : t('Models load as soon as the account can be reached.')}</p>`}${!q && !more && all.some(m => m.more && m.id !== c.id) && html`<button class="link pad" onClick=${() => setMore(true)}>More models</button>`}</div>
-      ${c.model?.efforts?.length > 0 && html`<div class="eff"><${Effort} key=${a.id} a=${a} levels=${c.model.efforts} value=${c.effort || c.model.effort || 'high'} onPick=${x => apply(a.id, { effort: x })} /></div>`}</div>`}
+      ${c.model?.efforts?.length > 0 && html`<div class="eff"><${Effort} key=${a.id} a=${a} levels=${c.model.efforts} value=${c.effort || c.model.effort || 'high'} onPick=${x => apply(a.id, { effort: x })} ultra=${canUltra(s, a, c) && (s || S.draft).ultra} onUltra=${canUltra(s, a, c) && (on => apply(a.id, { ultra: on }))} /></div>`}</div>`}
   </${Pop}>`;
 }
 
@@ -178,7 +184,7 @@ export function Composer({ s }) {
     const msg = { text: v || t('Take a look at the attachment.'), attachments: files };
     try {
       let id = s?.id;
-      if (!s) { const x = S.draft; const n = await call('create', { kind: S.tab, cwd: chat ? null : x.cwd, worktree: !chat && x.worktree, project: x.project, acc: x.acc, model: x.models?.[x.acc], effort: x.efforts?.[x.acc], mode: x.mode }); id = n.id; S.sessions[id] = n; }
+      if (!s) { const x = S.draft; const n = await call('create', { kind: S.tab, cwd: chat ? null : x.cwd, worktree: !chat && x.worktree, project: x.project, acc: x.acc, model: x.models?.[x.acc], effort: x.efforts?.[x.acc], ultra: x.ultra, mode: x.mode }); id = n.id; S.sessions[id] = n; }
       setText(''); setFiles([]); await call('send', id, msg); if (!s) go({ page: 'session', id });
     } catch (e) { setText(v); toast(e.message, 'error'); }
   }
@@ -206,7 +212,7 @@ export function Composer({ s }) {
     </div>
     <div class="under">${s ? html`<span class="mute ell" title=${s.cwd}>${s.kind === 'chat' ? 'Chat' : s.folder ? html`<${Icon} n=${s.branch ? 'git-branch' : 'folder'} s=${14} />${base(s.folder)}${s.branch ? ' · ' + s.branch : ''}` : t('No folder')}</span>` : chat ? html`<span class="mute">Chat that changes nothing on your PC</span>` : html`<${FolderPick} menu=${menu} setMenu=${setMenu} />`}
       <span class="grow"></span>
-      <span class="rel"><button class="pick-ai" data-pop onClick=${() => setMenu(menu === 'ai' ? null : 'ai')}>${a ? html`<${Logo} p=${a.provider} s=${15} /><span>${a.name}</span><b>${c.name}</b>${c.effort && html`<span class="mute">${effortName(a.provider, c.effort)}</span>`}` : t('Connect an account')}<${Icon} n="chevron-down" s=${13} /></button>${menu === 'ai' && html`<${AiPicker} s=${s} anchor=${s ? 'up' : 'dn'} onClose=${() => setMenu(null)} />`}</span></div>
+      <span class="rel"><button class="pick-ai" data-pop onClick=${() => setMenu(menu === 'ai' ? null : 'ai')}>${a ? html`<${Logo} p=${a.provider} s=${15} /><span>${a.name}</span><b>${c.name}</b>${c.effort && html`<span class="mute">${effortName(a.provider, c.effort)}</span>`}${canUltra(s, a, c) && (s || S.draft).ultra && html`<em class="ultra-t">Ultracode</em>`}` : t('Connect an account')}<${Icon} n="chevron-down" s=${13} /></button>${menu === 'ai' && html`<${AiPicker} s=${s} anchor=${s ? 'up' : 'dn'} onClose=${() => setMenu(null)} />`}</span></div>
   </div>`;
 }
 function FolderPick({ menu, setMenu }) {
