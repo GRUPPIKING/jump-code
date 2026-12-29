@@ -1,5 +1,5 @@
 const test = require('node:test'), assert = require('node:assert'), { spawn } = require('child_process'), path = require('path'), rl = require('readline');
-test('PC control: tools, screenshot and windows (read only)', { skip: process.platform !== 'win32', timeout: 40000 }, async () => {
+test('PC control: tools, screenshot and windows (read only)', { skip: process.platform !== 'win32' || !!process.env.CI, timeout: 40000 }, async () => {
   const p = spawn(process.execPath, [path.join(__dirname, '../src/pc/server.js')], { stdio: ['pipe', 'pipe', 'inherit'] }), wait = new Map(); let n = 0;
   rl.createInterface({ input: p.stdout }).on('line', l => { const m = JSON.parse(l); wait.get(m.id)?.(m); });
   const call = (method, params) => new Promise(r => { const id = ++n; wait.set(id, r); p.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n'); });

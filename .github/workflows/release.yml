@@ -1,0 +1,24 @@
+# Builds the installer from source and publishes it when a version tag such as v1.1.0 is pushed.
+name: release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm test
+      - run: npm run dist
+      - name: Publish
+        shell: bash
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          sha256sum dist/*.exe | sed 's#dist/##' > dist/SHA256SUMS.txt
+          awk "/^## ${GITHUB_REF_NAME#v}/{f=1;next} /^## /{f=0} f" CHANGELOG.md > notes.md
+          gh release create "$GITHUB_REF_NAME" dist/*.exe dist/SHA256SUMS.txt --title "Jump Code ${GITHUB_REF_NAME#v}" --notes-file notes.md
