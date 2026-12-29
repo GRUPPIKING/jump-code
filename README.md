@@ -1,0 +1,82 @@
+<img src="src/ui/icon.png" width="96" align="right" alt="Jump Code icon: a Minecraft face with a crown">
+
+# Jump Code
+
+One Windows desktop app for all your AI coding accounts. Claude Code, Codex (ChatGPT), Gemini CLI and OpenCode share a single chat, and when one account runs out of usage, the next one takes over and keeps working.
+
+![Jump Code after an account switch](docs/switch.png)
+
+## What it does
+
+- **Several accounts per provider.** Two Claude accounts, one ChatGPT, one Gemini, or any other mix. Each account has its own profile folder.
+- **Automatic switching.** When a limit is reached in the middle of a task, the next account in your order continues. When every account is empty, the session waits for the reset and then goes on by itself.
+- **A protocol for the next AI.** Every request, every step and the exact point where work stopped is written down as it happens and handed over. No model is needed for that, so it also works when the old account is already empty.
+- **All limits in one place**, with confetti when one resets: small for the 5-hour limit, huge for the weekly one.
+- **Tokens per day, month and all time**, for all accounts together or each one alone.
+- **Your old chats come along.** Chats from Claude Code, the Claude app and Codex appear in the sidebar by themselves. Continue any of them with any AI; the originals stay unchanged.
+- **A skill library.** Every skill of every plugin works with every AI. Type `/` to pick one, or write your own. Ten starter skills are included.
+- **The interface takes on the color of the AI** you are talking to, and the effort slider burns.
+- **Seasons.** Snow piles up on the composer until the bot shovels it away. There are fireworks at New Year, a rabbit that hides eggs at Easter and a pool in summer.
+- **Plugins.** On first start Jump Code finds the plugins and skills of Claude Code, the Claude app and Codex on your PC and copies them into one library. You can install more from the official catalog, from GitHub or from a folder.
+- **PC control.** Every AI can see the screen and use mouse, keyboard and programs. The permission mode decides whether it asks first. `Ctrl+Alt+Esc` stops everything.
+- Permission prompts, plan mode, diffs, file browser, terminal, web preview, Git worktrees, projects, scheduled tasks, search, voice typing, dark and light theme, English and German.
+
+![Usage limits of several accounts](docs/limits.png)
+
+![Tokens per day](docs/tokens.png)
+
+## Install
+
+Download `Jump-Code-Setup-x.y.z.exe` from the releases page and run it. The installer is not signed, so Windows SmartScreen shows a warning the first time.
+
+You need Windows 10 or 11. [Node.js](https://nodejs.org) is only needed when Jump Code has to install a missing program (Gemini CLI, for example), and [Git](https://git-scm.com) for diffs, worktrees and plugins from GitHub.
+
+## Build it yourself
+
+```
+npm install
+npm start        # run from source
+npm test         # unit tests, use no quota
+npm run dist     # installer in dist/
+```
+
+## How it works
+
+Jump Code does not talk to any AI service itself, with one exception listed below. It starts the official, unmodified programs of the providers and speaks their documented interfaces:
+
+| Provider | Program | Interface |
+| --- | --- | --- |
+| Claude | Claude Code | `stream-json` |
+| ChatGPT | Codex | `codex app-server` |
+| Gemini | Gemini CLI | Agent Client Protocol |
+| OpenCode | OpenCode | Agent Client Protocol |
+| Anything else | your own command | Agent Client Protocol |
+
+Signing in always happens in the provider's own flow. Jump Code never reads or stores passwords or sign-in tokens. API keys you type in (Gemini, OpenCode) are encrypted with your Windows account. API keys from your Windows environment are hidden from the programs, so a subscription account never runs on a paid key by accident.
+
+The exception: for OpenCode Go, limits are read from its official usage endpoint. Gemini does not report what is left, so Jump Code counts requests and marks the number as approximate.
+
+Everything is stored in `%USERPROFILE%\.jumpcode`. There is no telemetry.
+
+| Path | Content |
+| --- | --- |
+| `src/main/engine.js` | sessions, turns, switching, waiting, scheduled tasks |
+| `src/main/limits.js` | normalizes limits, detects resets, picks the next account |
+| `src/main/handoff.js` | the protocol and the handover text |
+| `src/main/providers/` | one adapter per interface |
+| `src/main/plugins.js`, `skills.js` | plugin import, catalog, skill library |
+| `src/main/history.js`, `tokens.js` | chats and token counts from other apps, read only |
+| `src/pc/` | the MCP server for PC control |
+| `src/ui/` | interface (Preact and htm, no bundler) |
+| `src/skills/` | the starter skills |
+| `src/locales/` | translations, English is the source language |
+
+## Please note
+
+- Read the terms of your providers before you use several accounts with automatic switching. What they allow is between you and them, and it can change.
+- An AI with the mode "Full access" can do anything you can do on your PC. Use it only in folders you trust.
+- Jump Code is an independent project. It is not made, endorsed or supported by Anthropic, OpenAI, Google, OpenCode, Mojang or Microsoft. Their names are used only to say which program is being started. The colored badges are our own drawings, not their logos.
+
+## License
+
+[MIT](LICENSE). The app bundles [Preact](https://preactjs.com), [htm](https://github.com/developit/htm), [marked](https://marked.js.org), [DOMPurify](https://github.com/cure53/DOMPurify), [highlight.js](https://highlightjs.org), [xterm.js](https://xtermjs.org), [node-pty](https://github.com/microsoft/node-pty), [Lucide](https://lucide.dev) icons and the Source Serif 4 font (SIL Open Font License), each under its own license.

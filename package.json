@@ -1,0 +1,72 @@
+{
+  "name": "jump-code",
+  "productName": "Jump Code",
+  "version": "1.1.0",
+  "description": "One desktop app for all your AI coding accounts: Claude Code, Codex, Gemini CLI and OpenCode in a single chat, with automatic account switching.",
+  "author": "Da_Jumpingerrr",
+  "license": "MIT",
+  "main": "src/main/main.js",
+  "scripts": {
+    "vendor": "node scripts/vendor.js",
+    "prestart": "npm run vendor",
+    "start": "electron .",
+    "test": "node --test --test-concurrency=4 \"test/*.test.js\"",
+    "dist": "npm run vendor && electron-builder --win nsis --x64 --publish never"
+  },
+  "devDependencies": {
+    "@fontsource-variable/source-serif-4": "^6.0.2",
+    "@highlightjs/cdn-assets": "^11.13.0",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
+    "dompurify": "^3.5.2",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "htm": "^3.1.1",
+    "lucide-static": "^1.96.0",
+    "marked": "^18.4.5",
+    "playwright-core": "^1.66.1",
+    "preact": "^11.3.0"
+  },
+  "dependencies": {
+    "node-pty": "^1.1.0"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "build": {
+    "appId": "at.jumpingerrr.jumpcode",
+    "productName": "Jump Code",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "src/**",
+      "package.json",
+      "LICENSE",
+      "!node_modules/node-pty/{src,deps,third_party,scripts,typings,build}/**",
+      "!node_modules/node-pty/prebuilds/{darwin,linux}-*/**",
+      "!node_modules/node-pty/prebuilds/win32-arm64/**",
+      "!**/*.{map,pdb}"
+    ],
+    "asarUnpack": [
+      "src/pc/**",
+      "node_modules/node-pty/**"
+    ],
+    "npmRebuild": false,
+    "electronLanguages": [
+      "en-US",
+      "de"
+    ],
+    "win": {
+      "icon": "src/ui/icon.ico",
+      "target": "nsis"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "artifactName": "Jump-Code-Setup-${version}.${ext}",
+      "deleteAppDataOnUninstall": false
+    }
+  }
+}

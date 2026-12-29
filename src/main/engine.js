@@ -1,0 +1,413 @@
+'use strict';
+const fs = require('fs'), path = require('path'), { randomUUID } = require('crypto'), { EventEmitter } = require('events');
+const store = require('./store'), limits = require('./limits'), handoff = require('./handoff'), plugins = require('./plugins'), git = require('./git');
+const history = require('./history'), skills = require('./skills'), { Tokens } = require('./tokens');
+const { PROVIDERS } = require('./cli'), { t, setLanguage } = require('./i18n');
+const { Claude } = require('./providers/claude'), { Codex } = require('./providers/codex'), { Acp } = require('./providers/acp');
+
+const POLL_MS = 5 * 60000, TICK_MS = Number(process.env.JUMPCODE_TICK) || 15000;
+const DEFAULTS = { language: 'en', name: '', theme: 'dark', confetti: true, animations: true, sound: true, notify: true, autoSwitch: true, autoResume: true, strategy: 'order', noteAt: 92, mode: 'ask', acc: null, pc: true, trusted: [], sidebar: true, season: 'auto', imports: true, hidden: [] };
+const PUBLIC = a => { const { secretEnc, secret, count, ...r } = a; return { ...r, hasKey: !!secretEnc }; };
+
+class Engine extends EventEmitter {
+  /** crypt = { seal, open }: encrypts keys with the user's Windows account */
+  constructor(crypt) {
+    super(); this.crypt = crypt;
+    this.config = { ...DEFAULTS, ...store.load('config.json', {}) };
+    setLanguage(this.config.language);
+    this.accounts = store.load('accounts.json', []);
+    this.usage = store.load('usage.json', {});
+    this.sessions = new Map(store.load('sessions.json', []).map(s => [s.id, s]));
+    this.projects = store.load('projects.json', []);
+    this.tasks = store.load('tasks.json', []);
+    this.events = new Map(); this.runs = new Map(); this.providers = new Map(); this.probing = new Map(); this.commands = new Map();
+    this.tokens = new Tokens();
+    this.accounts.forEach(a => { this.arm(a); this.slot(a); });
+    for (const s of this.sessions.values()) if (['running', 'asking'].includes(s.state)) this.recover(s);
+  }
+  save(what) {
+    const get = { config: () => this.config, accounts: () => this.accounts.map(({ secret, ...a }) => a), usage: () => this.usage, sessions: () => [...this.sessions.values()], projects: () => this.projects, tasks: () => this.tasks }[what];
+    store.saveSoon(what + '.json', get);
+  }
+  start() {
+    if (process.env.JUMPCODE_NO_POLL) return; // screenshots with made-up accounts
+    for (const a of this.accounts) a.checked = 0; // read every limit once at start
+    this.timer = setInterval(() => this.tick(), TICK_MS); this.tick();
+  }
+  stop() { clearInterval(this.timer); for (const s of this.sessions.values()) if (this.runs.has(s.id)) { this.recover(s); this.writeProtocol(s); } for (const p of this.providers.values()) p.dispose(); store.flush(); }
+
+  // ---------- Accounts ----------
+  arm(a) { if (a.secretEnc) Object.defineProperty(a, 'secret', { value: () => this.crypt.open(a.secretEnc), enumerable: false, configurable: true }); return a; }
+  /** Fixed chart color per account, never reused while the account exists. */
+  slot(a) { if (a.slot === undefined) { let n = 0; while (this.accounts.some(x => x.slot === n)) n++; a.slot = n; } }
+  account(id) { return this.accounts.find(a => a.id === id); }
+  publicAccounts() { return this.accounts.map(a => ({ ...PUBLIC(a), usage: this.usage[a.id] || null, limitedUntil: limits.limitedUntil(this.usage[a.id], a.model) })); }
+  pushAccounts() { this.save('accounts'); this.emit('ui', 'accounts', this.publicAccounts()); }
+  provider(a) {
+    if (!this.providers.has(a.id)) {
+      const hooks = { usage: u => this.setUsage(a, u), request: () => { const day = new Date().toDateString(); a.count = a.count?.day === day ? { day, n: a.count.n + 1 } : { day, n: 1 }; this.save('accounts'); } };
+      this.providers.set(a.id, new ({ claude: Claude, codex: Codex }[a.provider] || Acp)(a, hooks));
+    }
+    return this.providers.get(a.id);
+  }
+  dropProvider(id) { this.providers.get(id)?.dispose(); this.providers.delete(id); }
+  addAccount(d) {
+    const base = PROVIDERS[d.provider].name, n = this.accounts.filter(a => a.provider === d.provider).length;
+    const a = { id: d.id || randomUUID().slice(0, 8), provider: d.provider, name: d.name || (n ? `${base} ${n + 1}` : base), email: d.email || null, plan: d.plan || null, dir: d.dir === undefined ? null : d.dir, enabled: true, loggedIn: d.loggedIn ?? true, model: d.model || null, effort: d.effort || null, tier: d.tier, command: d.command, args: d.args };
+    if (d.key) a.secretEnc = this.crypt.seal(d.key);
+    this.arm(a);
+    // New accounts go behind the last one of the same provider, so Claude → Claude → ChatGPT is the natural order.
+    const last = this.accounts.map(x => x.provider).lastIndexOf(a.provider), order = ['claude', 'codex', 'gemini', 'opencode', 'acp'];
+    const at = last >= 0 ? last + 1 : this.accounts.filter(x => order.indexOf(x.provider) < order.indexOf(a.provider)).length;
+    this.slot(a); this.accounts.splice(at, 0, a);
+    if (!this.config.acc) { this.config.acc = a.id; this.save('config'); }
+    this.pushAccounts(); this.refresh(a).catch(() => {});
+    return a;
+  }
+  updateAccount(id, patch) {
+    const a = this.account(id); if (!a) return;
+    for (const k of ['name', 'enabled', 'model', 'effort', 'tier']) if (k in patch) a[k] = patch[k];
+    if (patch.key) { a.secretEnc = this.crypt.seal(patch.key); this.arm(a); this.dropProvider(id); this.refresh(a).catch(() => {}); }
+    if (patch.free) { delete this.usage[id]?.limited; this.save('usage'); }
+    this.pushAccounts();
+  }
+  orderAccounts(ids) { this.accounts.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id)); this.pushAccounts(); }
+  removeAccount(id) {
+    const a = this.account(id); if (!a) return;
+    if (a.provider === 'gemini') this.provider(a).linkSkills([]); // drop the links so only the profile is deleted
+    this.dropProvider(id); this.accounts = this.accounts.filter(x => x !== a); delete this.usage[id]; this.save('usage');
+    if (this.config.acc === id) { this.config.acc = this.accounts[0]?.id || null; this.save('config'); }
+    // Only delete this account's own folder, never ~/.claude or ~/.codex.
+    if (a.dir && path.dirname(a.dir) === store.p('accounts')) store.wipe(a.dir);
+    this.pushAccounts();
+  }
+
+  refresh(a) {
+    if (this.probing.has(a.id)) return this.probing.get(a.id);
+    const job = this.provider(a).probe().then(r => {
+      if (!this.account(a.id)) return;
+      a.loggedIn = r.loggedIn; a.error = r.error ? String(r.error).slice(0, 300) : null; a.checked = Date.now();
+      if (r.email) a.email = r.email; if (r.plan) a.plan = r.plan;
+      if (r.models?.length) a.models = r.models;
+      if (r.usage) this.setUsage(a, r.usage); else this.pushAccounts();
+      return r;
+    }).catch(e => { a.checked = Date.now(); a.error = String(e.message).slice(0, 300); a.missing = e.code === 'NOCLI'; this.pushAccounts(); throw e; })
+      .finally(() => this.probing.delete(a.id));
+    this.probing.set(a.id, job); return job;
+  }
+  setUsage(a, u) {
+    const prev = this.usage[a.id], windows = (prev?.windows || []).filter(w => u.partial && !u.windows.some(x => x.id === w.id)).concat(u.windows);
+    windows.sort((x, y) => ['5h', 'day', 'week', 'month'].indexOf(x.kind) - ['5h', 'day', 'week', 'month'].indexOf(y.kind));
+    const next = { windows, at: Date.now(), limited: prev?.limited };
+    const resets = limits.findResets(prev, next).filter(r => !windows.find(w => w.id === r.id)?.soft);
+    if (next.limited && (next.limited.until < Date.now() || resets.length)) delete next.limited;
+    this.usage[a.id] = next; this.save('usage'); this.pushAccounts();
+    for (const r of resets) this.emit('ui', 'reset', { account: PUBLIC(a), ...r });
+  }
+
+  // ---------- Sessions ----------
+  get(id) { const s = this.sessions.get(id); if (!s) throw new Error('Session not found'); return s; }
+  list(s) { if (!this.events.has(s.id)) this.events.set(s.id, store.readEvents(s.id)); return this.events.get(s.id); }
+  touch(s, patch) { Object.assign(s, patch); this.save('sessions'); this.emit('ui', 'session', { ...s, queue: this.runs.get(s.id)?.queue || [] }); }
+  async create(o) {
+    const id = randomUUID().slice(0, 13), project = this.projects.find(p => p.id === o.project);
+    let cwd = o.cwd || project?.folder || null;
+    const s = { id, kind: o.kind || 'code', title: o.title || t('New session'), named: !!o.title, cwd, folder: cwd, project: project?.id || null, acc: o.acc || this.config.acc, models: {}, efforts: {}, mode: o.mode || this.config.mode, threads: {}, files: [], seq: 0, created: Date.now(), updated: Date.now(), state: 'idle' };
+    if (!cwd) { cwd = s.cwd = store.p('workspaces', id, 'files'); s.folder = null; fs.mkdirSync(cwd, { recursive: true }); }
+    if (o.model !== undefined && o.model !== null) s.models[s.acc] = o.model; if (o.effort) s.efforts[s.acc] = o.effort;
+    if (o.worktree && s.folder) { const w = await git.worktree(s.folder, id); s.cwd = w.dir; s.branch = w.branch; }
+    this.sessions.set(id, s); this.events.set(id, []); this.touch(s, {}); return s;
+  }
+  update(id, p) {
+    const s = this.get(id), patch = {};
+    for (const k of ['title', 'pinned', 'archived', 'unread', 'mode', 'acc', 'project']) if (k in p) patch[k] = p[k];
+    if ('title' in p) patch.named = true;
+    if (p.model !== undefined) s.models[p.acc || s.acc] = p.model;
+    if (p.effort !== undefined) s.efforts[p.acc || s.acc] = p.effort;
+    if (p.mode && this.runs.has(id)) this.provider(this.account(this.runs.get(id).acc))?.setMode(id, p.mode);
+    this.touch(s, patch);
+  }
+  remove(id) {
+    const s = this.sessions.get(id); if (!s) return;
+    this.interrupt(id); for (const p of this.providers.values()) p.close(id);
+    if (s.src) { this.config.hidden.push(s.src.id); this.save('config'); } // do not import it again; the original file is never touched
+    this.sessions.delete(id); this.events.delete(id); store.deleteSession(id); setTimeout(() => store.wipe(store.p('workspaces', id)), 1500).unref(); // running programs release the folder first
+   
+    this.save('sessions'); this.emit('ui', 'removed', id);
+  }
+  // ---------- Chats from other apps ----------
+  /** Keeps the list in step with Claude Code, the Claude app and Codex. A chat is only copied once the user continues it here. */
+  async syncChats() {
+    if (!this.config.imports || this.syncing) return 0;
+    this.syncing = true; let added = 0;
+    try {
+      const known = new Set([...this.sessions.values()].flatMap(s => Object.values(s.threads || {}).map(x => x.id)).concat(this.config.hidden)), codex = this.accounts.find(a => a.provider === 'codex' && !a.dir && a.loggedIn !== false);
+      const found = [...await history.claudeChats(known).catch(() => []), ...(codex ? await this.provider(codex).chats().catch(() => []) : []).filter(c => !known.has(c.id) && c.title && !history.own(c.cwd))];
+      for (const c of found) {
+        const id = (c.kind === 'claude' ? 'cl-' : 'cx-') + c.id, old = this.sessions.get(id);
+        const acc = c.kind === 'codex' ? codex.id : (this.accounts.find(a => a.provider === 'claude' && c.email && a.email?.toLowerCase() === c.email.toLowerCase()) || this.accounts.find(a => a.provider === 'claude' && !a.dir) || this.accounts[0])?.id || null;
+        const src = { kind: c.kind, id: c.id, file: c.file, stamp: c.stamp };
+        if (!old) {
+          const own = /[\\/](scratch-workspaces|Documents[\\/]Codex)[\\/]/i.test(c.cwd); // folders the other apps made up themselves
+          this.sessions.set(id, { id, kind: 'code', title: c.title, named: true, cwd: c.cwd, folder: own ? null : c.cwd, project: null, acc, models: {}, efforts: {}, mode: this.config.mode, threads: {}, files: [], seq: 0, created: c.created, updated: c.updated, archived: c.archived, state: 'idle', src }); added++;
+        } else if (!old.src || old.src.copied) continue;
+        else if (old.src.stamp !== c.stamp) { Object.assign(old, { src, updated: c.updated, title: c.title }); this.events.delete(id); this.touch(old, {}); this.emit('ui', 'changed', id); }
+      }
+      if (added) { this.save('sessions'); this.emit('ui', 'sessions', [...this.sessions.values()]); }
+    } finally { this.syncing = false; }
+    return added;
+  }
+  async load(s) {
+    if (!s.src || s.src.copied || this.events.has(s.id)) return this.list(s);
+    const codex = this.accounts.find(a => a.provider === 'codex' && !a.dir);
+    const ev = s.src.kind === 'claude' ? await history.claudeEvents(s.src.file) : codex ? await this.provider(codex).chatEvents(s.src.id) : [];
+    this.events.set(s.id, ev); s.seq = ev.length; return ev;
+  }
+  /** From here on the chat lives in Jump Code. The original stays as it is. */
+  async adopt(s) {
+    if (!s.src || s.src.copied) return;
+    const ev = await this.load(s); for (const e of ev) { e.acc ||= s.acc; store.appendEvent(s.id, e); }
+    s.src.copied = true; s.lastAcc = s.acc;
+    if (!fs.existsSync(s.cwd)) { s.cwd = store.p('workspaces', s.id, 'files'); fs.mkdirSync(s.cwd, { recursive: true }); }
+    this.save('sessions');
+  }
+
+  async open(id) {
+    const s = this.get(id), run = this.runs.get(id); await this.load(s);
+    if (s.unread) this.touch(s, { unread: false });
+    return { session: { ...s, queue: run?.queue || [] }, events: this.list(s), live: run ? [...run.live].map(([lid, l]) => ({ id: lid, ...l })) : [], asks: run ? [...run.asks].map(([aid, a]) => ({ id: aid, ...a.req })) : [], status: run?.status, commands: this.commands.get(id) || [] };
+  }
+  names() { return Object.fromEntries(this.accounts.map(a => [a.id, a.name])); }
+  upsert(s, ev) {
+    const all = this.list(s), i = all.findIndex(e => e.id === ev.id), old = all[i];
+    const e = { ...old, ...ev, id: ev.id || randomUUID(), seq: old && ev.type !== 'todo' ? old.seq : ++s.seq, ts: old?.ts || Date.now() };
+    if (i >= 0) all[i] = e; else all.push(e);
+    store.appendEvent(s.id, e);
+    if (e.type === 'tool' && e.kind === 'edit' && e.status === 'done') for (const d of e.diff || []) { const f = path.resolve(s.cwd, d.path); if (!s.files.includes(f)) s.files.push(f); }
+    this.emit('ui', 'event', { sid: s.id, ev: e }); this.protocolSoon(s);
+    return e;
+  }
+  protocolFile(s) { return store.p('workspaces', s.id, 'PROTOCOL.md'); }
+  protocolSoon(s) { if (s._pt) return; Object.defineProperty(s, '_pt', { value: setTimeout(() => { delete s._pt; this.writeProtocol(s); }, 500), enumerable: false, configurable: true }); }
+  async protocol(id) { const s = this.get(id); await this.load(s); return handoff.protocol(s, this.list(s), this.names()); }
+  writeProtocol(s) { if (!this.sessions.has(s.id)) return; try { fs.mkdirSync(path.dirname(this.protocolFile(s)), { recursive: true }); fs.writeFileSync(this.protocolFile(s), handoff.protocol(s, this.list(s), this.names())); } catch {} }
+  recover(s) {
+    s.stop = { reason: 'crash', ts: Date.now(), name: this.account(s.acc)?.name }; s.state = 'idle'; this.closeTools(s); this.save('sessions');
+  }
+  closeTools(s) { for (const e of this.list(s)) if (e.type === 'tool' && e.status === 'running') this.upsert(s, { id: e.id, type: 'tool', status: 'stopped' }); }
+
+  // ---------- Messages ----------
+  async send(id, m) {
+    const s = this.get(id); await this.adopt(s); const run = this.runs.get(id);
+    if (run) { run.queue.push({ qid: randomUUID(), text: m.text, attachments: m.attachments || [] }); return this.touch(s, {}); }
+    if (!s.named && !this.list(s).length) s.title = m.text.trim().split('\n')[0].slice(0, 60) || t('New session');
+    if (s.state === 'waiting') this.touch(s, { state: 'idle', waitUntil: null, pending: null });
+    const ev = this.upsert(s, { type: 'user', text: m.text, attachments: m.attachments?.length ? m.attachments : undefined });
+    this.turn(s, ev).catch(e => this.fail(s, e));
+  }
+  unqueue(id, qid) { const r = this.runs.get(id); if (r) { r.queue = r.queue.filter(q => q.qid !== qid); this.touch(this.get(id), {}); } }
+  /** Continue after a stop, a crash or a wait. */
+  resume(id) { const s = this.get(id); if (this.runs.has(id)) return; const input = [...this.list(s)].reverse().find(e => e.type === 'user'); this.turn(s, input, 'resume').catch(e => this.fail(s, e)); }
+  fail(s, e) { this.runs.delete(s.id); this.upsert(s, { type: 'notice', level: 'error', text: e.message }); this.touch(s, { state: 'error', updated: Date.now() }); }
+
+  async turn(s, input, why = null) {
+    const run = { asks: new Map(), live: new Map(), queue: [], started: Date.now(), stopped: false };
+    this.runs.set(s.id, run);
+    this.touch(s, { state: 'running', updated: Date.now(), waitUntil: null, pending: null, runningSince: run.started });
+    const tried = new Set(), lost = new Set();
+    let end = null, lastError = '', resumed = why === 'resume'; if (resumed) why = null;
+    while (!end) {
+      let acc = this.account(s.acc);
+      const blocked = !acc || acc.enabled === false || acc.loggedIn === false || tried.has(acc.id) || limits.limitedUntil(this.usage[acc.id], this.modelFor(s, acc));
+      if (blocked) {
+        const next = this.config.autoSwitch || !acc ? limits.nextAccount(this.accounts, this.usage, { exclude: tried, strategy: this.config.strategy }) : null;
+        if (!next) { end = this.accounts.some(a => a.enabled !== false && a.loggedIn !== false) ? 'waiting' : 'nologin'; break; }
+        why = acc?.loggedIn === false ? 'auth' : 'limit';
+        s.acc = next.id; acc = next;
+      }
+      if (s.lastAcc && s.lastAcc !== acc.id) {
+        const from = this.account(s.lastAcc);
+        this.upsert(s, { type: 'switch', from: s.lastAcc, to: acc.id, fromName: from?.name || 'AI', toName: acc.name, fromProvider: from?.provider, toProvider: acc.provider, reason: why || 'manual' });
+        if (why) this.emit('ui', 'switched', { sid: s.id, title: s.title, from: from && PUBLIC(from), to: PUBLIC(acc), reason: why });
+      }
+      s.lastAcc = acc.id; run.acc = acc.id; this.touch(s, {});
+      const r = await this.attempt(s, run, acc, input, why, resumed).catch(e => ({ error: e.message, missing: e.code === 'NOCLI' }));
+      for (const [id, l] of run.live) if (l.kind === 'text' && l.text.trim()) this.upsert(s, { id, type: 'text', text: l.text, partial: true, acc: acc.id });
+      run.live.clear(); this.closeTools(s);
+      const mark = reason => { s.stop = { reason, ts: Date.now(), name: acc.name, acc: acc.id }; if (reason !== 'done') this.upsert(s, { type: 'stop', reason, acc: acc.id, detail: reason === 'error' ? r.error : undefined }); };
+      if (run.stopped || r.interrupted) { mark('user'); end = 'idle'; }
+      else if (r.lostThread && !lost.has(acc.id)) { lost.add(acc.id); delete s.threads[acc.id]; }
+      else if (r.limit) {
+        mark('limit'); tried.add(acc.id); why = 'limit';
+        await this.refresh(acc).catch(() => {});
+        const u = this.usage[acc.id] ||= { windows: [] }, known = limits.limitedUntil({ windows: u.windows }, this.modelFor(s, acc));
+        u.limited = { until: r.limit.until || known || Date.now() + 30 * 60000, scope: r.limit.scope || null };
+        this.save('usage'); this.pushAccounts();
+      } else if (r.auth || r.missing) { mark(r.missing ? 'error' : 'auth'); tried.add(acc.id); why = 'auth'; lastError = `${acc.name}: ${r.error || ''}`; if (r.auth) acc.loggedIn = false; acc.error = r.error; this.pushAccounts(); }
+      else if (r.error) { mark('error'); end = 'error'; }
+      else {
+        s.stop = { reason: 'done', ts: Date.now(), name: acc.name, acc: acc.id }; end = 'idle';
+        this.upsert(s, { type: 'turn', ms: Date.now() - run.started, tokens: r.tokens, acc: acc.id });
+        if (!['claude', 'codex'].includes(acc.provider)) this.tokens.record(acc.id, r.tokens);
+        if (s.threads[acc.id]) s.threads[acc.id].seq = s.seq;
+        this.refresh(acc).catch(() => {}).then(() => this.maybeNote(s, acc));
+      }
+    }
+    const queue = run.queue; this.runs.delete(s.id);
+    if (!this.sessions.has(s.id)) return;
+    const patch = { state: end, updated: Date.now(), unread: true, runningSince: null };
+    if (end === 'waiting') {
+      const free = this.accounts.filter(a => a.enabled !== false && a.loggedIn !== false).map(a => limits.limitedUntil(this.usage[a.id], a.model)).filter(Boolean);
+      Object.assign(patch, { waitUntil: free.length ? Math.min(...free) : Date.now() + 15 * 60000, pending: input?.id || true, heldQueue: queue });
+    } else if (end === 'nologin') { patch.state = 'error'; this.upsert(s, { type: 'notice', level: 'error', text: t('No signed-in account available. Please connect one in the settings.') + (lastError ? '\n' + lastError.slice(0, 500) : '') }); }
+    this.touch(s, patch); this.writeProtocol(s);
+    this.emit('ui', 'finished', { sid: s.id, title: s.title, state: patch.state, waitUntil: patch.waitUntil });
+    const next = [...(end === 'waiting' ? [] : s.heldQueue || []), ...(end === 'waiting' ? [] : queue)];
+    if (end !== 'waiting') s.heldQueue = null;
+    if (next.length && end === 'idle' && !run.stopped) { await this.send(s.id, next[0]); const r2 = this.runs.get(s.id); if (r2) { r2.queue.push(...next.slice(1).map(q => ({ qid: randomUUID(), ...q }))); this.touch(s, {}); } }
+  }
+  modelFor(s, a) { return s.models[a.id] ?? a.model ?? null; }
+  effortFor(s, a) {
+    const want = s.efforts[a.id] ?? a.effort ?? null, id = this.modelFor(s, a) || a.models?.find(m => m.isDefault)?.id || 'default', m = a.models?.find(x => x.id === id);
+    return want && (!m || m.efforts?.includes(want)) ? want : null;
+  }
+  system(s) {
+    const project = this.projects.find(p => p.id === s.project);
+    return handoff.WRITE_ALONG + (project?.instructions ? '\n\nInstructions for this project:\n' + project.instructions : '');
+  }
+  pcServer(s) {
+    if (!this.config.pc || s.kind === 'chat') return null;
+    return { command: process.execPath, args: [path.join(__dirname, '..', 'pc', 'server.js').replace('app.asar' + path.sep, 'app.asar.unpacked' + path.sep)], env: { ELECTRON_RUN_AS_NODE: '1' } };
+  }
+  job(s, acc, input, attachments) {
+    const own = plugins.forAccount(acc);
+    return { session: s, thread: s.threads[acc.id] || {}, cwd: s.cwd, input, attachments, model: this.modelFor(s, acc), effort: this.effortFor(s, acc), mode: s.kind === 'chat' && !['claude', 'codex'].includes(acc.provider) ? 'plan' : s.kind === 'chat' ? 'ask' : s.mode, system: this.system(s), plugins: s.kind === 'chat' ? [] : own.dirs, skillRoots: own.skillRoots, addDir: store.p('workspaces', s.id), pc: this.pcServer(s) };
+  }
+  /** "/plugin:skill text": Claude and Codex understand skills themselves, the others are pointed to the file. */
+  useSkill(acc, text) {
+    const x = skills.parse(text); if (!x) return { text };
+    if (acc.provider === 'claude') return { text: x.skill.pluginId === 'my-skills' && !acc.dir ? text.replace('/my-skills:', '/') : text };
+    if (acc.provider === 'codex') return { text: x.rest || `Use the skill ${x.skill.skill}.`, skill: x.skill };
+    return { text: `Use the skill "${x.skill.skill}": read ${x.skill.file} and follow it.\n\n${x.rest}`.trim() };
+  }
+  async attempt(s, run, acc, input, why, resumed) {
+    const all = this.list(s), th = s.threads[acc.id], { text: asked, skill } = input ? this.useSkill(acc, input.text) : {};
+    if (input) input = { ...input, text: asked };
+    const known = th?.seq || 0;
+    const unseen = all.some(e => e.seq > known && !['stop', 'notice', 'turn'].includes(e.type));
+    let text;
+    if (th && known >= (input?.seq || 0) && !unseen) text = 'Please continue exactly where you stopped.';
+    else text = handoff.compose({ session: s, events: all, missed: all.filter(e => e.seq > known), input, reason: why || (resumed ? 'limit' : null), returning: !!known, names: this.names(), file: this.protocolFile(s) });
+    const files = (input?.attachments || []).filter(a => !/^image\/(png|jpeg|gif|webp)$/.test(a.mime));
+    if (files.length) text += '\n\nAttached files:\n' + files.map(a => '- ' + a.path).join('\n');
+    this.writeProtocol(s); fs.mkdirSync(store.p('workspaces', s.id), { recursive: true });
+    const cb = {
+      thread: id => { s.threads[acc.id] = { id, seq: s.threads[acc.id]?.seq || 0 }; this.save('sessions'); },
+      upsert: ev => { run.live.delete(ev.id); run.status = null; const e = this.upsert(s, { acc: acc.id, ...ev }); if (s.threads[acc.id]) s.threads[acc.id].seq = s.seq; return e; },
+      delta: (id, kind, text) => { const l = run.live.get(id) || { kind, text: '', acc: acc.id }; l.text += text; run.live.set(id, l); this.emit('ui', 'delta', { sid: s.id, id, kind, text, acc: acc.id }); },
+      status: text => { run.status = text; this.emit('ui', 'status', { sid: s.id, text }); },
+      context: c => this.touch(s, { context: c }),
+      model: m => { if (s.model !== m) this.touch(s, { model: m }); },
+      mode: m => this.touch(s, { mode: m }),
+      commands: c => { this.commands.set(s.id, c); acc.commands = c.slice(0, 400); this.emit('ui', 'commands', { sid: s.id, commands: c }); },
+      windows: w => { if (!w) return; const x = (k, id, kind, label) => w[k] && { id, kind, label, used: Math.round(w[k].utilization * 100), resetsAt: w[k].resetsAt * 1000 }; this.setUsage(acc, { partial: true, windows: [x('five_hour', '5h', '5h', '5-hour limit'), x('seven_day', 'week', 'week', 'Weekly · all models')].filter(Boolean) }); },
+      ask: req => run.stopped ? null : new Promise(resolve => {
+        const id = randomUUID(); run.asks.set(id, { req, resolve });
+        this.touch(s, { state: 'asking' }); this.emit('ui', 'ask', { sid: s.id, title: s.title, ask: { id, ...req } });
+      }),
+    };
+    return this.provider(acc).run({ ...this.job(s, acc, text, input?.attachments), skill }, cb);
+  }
+  answer(sid, aid, a) {
+    const s = this.get(sid), run = this.runs.get(sid), q = run?.asks.get(aid); if (!q) return;
+    run.asks.delete(aid); this.emit('ui', 'answered', { sid, id: aid });
+    if (!run.asks.size) this.touch(s, { state: 'running' });
+    q.resolve(a);
+  }
+  interrupt(sid) {
+    const s = this.sessions.get(sid), run = this.runs.get(sid);
+    if (s?.state === 'waiting') return this.touch(s, { state: 'idle', waitUntil: null, pending: null });
+    if (!run) return;
+    run.stopped = true;
+    for (const id of [...run.asks.keys()]) this.answer(sid, id, null);
+    if (run.acc) this.provider(this.account(run.acc)).interrupt(sid);
+  }
+  stopAll() { for (const id of [...this.runs.keys()]) this.interrupt(id); }
+
+  /** Shortly before its limit the account writes a note itself. The protocol always exists regardless. */
+  async maybeNote(s, acc) {
+    const worst = Math.max(0, ...(this.usage[acc.id]?.windows || []).filter(w => !w.soft && !w.scope).map(w => w.used));
+    if (!this.config.autoSwitch || worst < this.config.noteAt || worst >= 100 || this.accounts.length < 2) return;
+    if (this.runs.has(s.id) || !this.sessions.has(s.id) || Date.now() - (s.aiNote?.ts || 0) < 10 * 60000) return;
+    const run = { asks: new Map(), live: new Map(), queue: [], started: Date.now(), acc: acc.id, status: t('Writing a handover note') };
+    this.runs.set(s.id, run); this.touch(s, { state: 'running' });
+    let text = '';
+    try {
+      const nothing = () => {};
+      await this.provider(acc).run(this.job(s, acc, handoff.NOTE_PROMPT), { thread: nothing, delta: nothing, status: nothing, context: nothing, mode: nothing, ask: async () => null, upsert: e => { if (e.type === 'text') text += e.text + '\n'; } });
+    } catch {}
+    this.runs.delete(s.id);
+    if (text.trim()) { s.aiNote = { text: text.trim(), ts: Date.now(), acc: acc.id }; this.upsert(s, { type: 'notice', level: 'note', text: text.trim(), acc: acc.id }); if (s.threads[acc.id]) s.threads[acc.id].seq = s.seq; }
+    this.touch(s, { state: 'idle' });
+    for (const q of run.queue) await this.send(s.id, q);
+  }
+
+  // ---------- Clockwork ----------
+  /** Fresh numbers for the usage page. */
+  async tokenReport() {
+    await Promise.all([this.tokens.scan(this.accounts), ...this.accounts.filter(a => a.provider === 'codex' && a.loggedIn !== false).map(a => this.provider(a).tokenUsage().then(r => this.tokens.setCodex(a.id, r), () => {}))]);
+    return this.tokens.report(this.accounts);
+  }
+  tick() {
+    const now = Date.now();
+    if (now - (this.synced || 0) > 120000) { this.synced = now; this.syncChats().catch(() => {}); }
+    for (const a of this.accounts) {
+      if (a.enabled === false && a.checked) continue;
+      const u = this.usage[a.id], due = (u?.windows || []).some(w => w.used > 0 && w.resetsAt && w.resetsAt + 4000 < now && (a.checked || 0) < now - 20000);
+      if (due || now - (a.checked || 0) > POLL_MS) this.refresh(a).catch(() => {});
+    }
+    for (const s of this.sessions.values()) {
+      if (s.state !== 'waiting' || this.runs.has(s.id) || !this.config.autoResume) continue;
+      const next = limits.nextAccount(this.accounts, this.usage, { strategy: this.config.strategy });
+      if (next) { if (limits.limitedUntil(this.usage[s.acc], this.modelFor(s, this.account(s.acc) || next))) s.acc = next.id; this.turn(s, this.list(s).find(e => e.id === s.pending), 'limit').catch(e => this.fail(s, e)); }
+    }
+    for (const x of this.tasks) if (x.enabled && x.next && x.next <= now) this.runTask(x).catch(e => this.emit('ui', 'toast', { level: 'error', text: `${x.name}: ${e.message}` }));
+  }
+
+  // ---------- Scheduled tasks ----------
+  static nextRun(t, now = Date.now()) {
+    const [h, m] = (t.time || '09:00').split(':').map(Number), d = new Date(now);
+    if (t.every === 'hourly') { d.setMinutes(m, 0, 0); if (+d <= now) d.setHours(d.getHours() + 1); return +d; }
+    if (t.every === 'once') { const o = Date.parse(`${t.date}T${t.time}`); return o > now ? o : null; }
+    d.setHours(h, m, 0, 0); if (+d <= now) d.setDate(d.getDate() + 1);
+    if (t.every === 'weekdays') while ([0, 6].includes(d.getDay())) d.setDate(d.getDate() + 1);
+    if (t.every === 'weekly') while (d.getDay() !== Number(t.day)) d.setDate(d.getDate() + 1);
+    return +d;
+  }
+  saveTask(t) {
+    const old = this.tasks.find(x => x.id === t.id), n = { ...old, ...t, id: old?.id || randomUUID().slice(0, 8) };
+    n.next = n.enabled ? Engine.nextRun(n) : null; if (n.every === 'once' && !n.next) n.enabled = false;
+    if (old) Object.assign(old, n); else this.tasks.push(n);
+    this.save('tasks'); this.emit('ui', 'tasks', this.tasks);
+  }
+  removeTask(id) { this.tasks = this.tasks.filter(t => t.id !== id); this.save('tasks'); this.emit('ui', 'tasks', this.tasks); }
+  async runTask(t) {
+    t.last = Date.now(); t.next = t.every === 'once' ? null : Engine.nextRun(t); if (!t.next) t.enabled = false;
+    this.save('tasks'); this.emit('ui', 'tasks', this.tasks);
+    const s = await this.create({ cwd: t.folder || null, title: t.name, acc: t.acc || undefined, mode: t.mode || 'edits' });
+    s.named = true; await this.send(s.id, { text: t.prompt }); return s.id;
+  }
+  saveProject(p) { const old = this.projects.find(x => x.id === p.id); if (old) Object.assign(old, p); else this.projects.push({ ...p, id: randomUUID().slice(0, 8), created: Date.now() }); this.save('projects'); this.emit('ui', 'projects', this.projects); }
+  removeProject(id) { this.projects = this.projects.filter(p => p.id !== id); for (const s of this.sessions.values()) if (s.project === id) s.project = null; this.save('projects'); this.save('sessions'); this.emit('ui', 'projects', this.projects); }
+
+  search(q) {
+    q = q.trim().toLowerCase(); const out = [];
+    for (const s of [...this.sessions.values()].sort((a, b) => b.updated - a.updated)) {
+      if (!q || s.title.toLowerCase().includes(q)) { out.push({ id: s.id, title: s.title }); }
+      else { const e = (this.events.get(s.id) || store.readEvents(s.id)).find(x => (x.type === 'text' || x.type === 'user') && x.text?.toLowerCase().includes(q)); if (e) { const i = e.text.toLowerCase().indexOf(q); out.push({ id: s.id, title: s.title, hit: e.text.slice(Math.max(0, i - 40), i + 90).replace(/\s+/g, ' ') }); } }
+      if (out.length >= 40) break;
+    }
+    return out;
+  }
+}
+module.exports = { Engine };
