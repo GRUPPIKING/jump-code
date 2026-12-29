@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.2
+
+Fixed
+- The starter skills appear right at the first start, without a restart
+
 ## 1.1.1
 
 Fixed

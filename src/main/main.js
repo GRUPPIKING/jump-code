@@ -178,7 +178,7 @@ async function firstStart() {
     if (engine.accounts.some(a => a.provider === provider && a.dir === null) || engine.config['skip_' + provider] || !has(...file) || !cli.findCli(provider)) continue;
     engine.addAccount({ provider, dir: null }); engine.config['skip_' + provider] = true; engine.save('config');
   }
-  await plugins.starter(app.getVersion());
+  await plugins.starter(app.getVersion()); emit('plugins', plugins.list());
   const r = await plugins.importAll();
   if (r.added.length) { emit('plugins', plugins.list()); emit('toast', { level: 'ok', text: t`Added ${r.added.length} plugins from your PC.` }); }
 }
