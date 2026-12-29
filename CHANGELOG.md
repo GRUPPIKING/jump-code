@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.1
+
+Fixed
+- A deleted chat no longer comes back through the automatic import
+- The license texts of all bundled parts are included
+
 ## 1.1.0
 
 New

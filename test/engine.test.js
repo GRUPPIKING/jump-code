@@ -36,11 +36,11 @@ test('manual switch: the other account only gets what it does not know yet', asy
   assert.equal(eng.list(s).find(e => e.type === 'switch').reason, 'manual');
 });
 test('all accounts empty: waits and continues by itself after the reset', async () => {
-  const past = Math.floor(Date.now() / 1000) + 2;
+  const past = Math.floor(Date.now() / 1000) + 4;
   set(A._dir, { email: 'a@x', used: 100, reset: past }); set(B._dir, { email: 'b@x', used: 100, reset: past + 3600 }); await Promise.all([eng.refresh(A), eng.refresh(B)]);
   const s = await eng.create({ acc: A.id }); await eng.send(s.id, { text: 'Continue at night' }); await until(() => s.state === 'waiting', 'waiting');
   assert.ok(Math.abs(s.waitUntil - past * 1000) < 1500); eng.tick(); assert.equal(s.state, 'waiting');
-  await sleep(2300); set(A._dir, { email: 'a@x', used: 0 }); ui.length = 0; await eng.refresh(A);
+  await sleep(4300); set(A._dir, { email: 'a@x', used: 0 }); ui.length = 0; await eng.refresh(A);
   assert.deepEqual(ui.filter(([k]) => k === 'reset').map(([, d]) => [d.account.name, d.kind]), [['Claude A', '5h']]);
   eng.tick(); await until(() => texts(s).includes('text:Done by a@x'), 'continued'); await idle(s);
 });
@@ -53,9 +53,13 @@ test('permission, stop and queue', async () => {
   const z = await eng.create({ acc: A.id }); await eng.send(z.id, { text: 'slowly' }); await until(() => eng.runs.get(z.id)?.live.size, 'running');
   eng.interrupt(z.id); await idle(z); assert.ok(texts(z).includes('stop:user') && texts(z).includes('text:working'));
 });
+test('a deleted chat does not come back through the import', async () => {
+  const s = await eng.create({}); await eng.send(s.id, { text: 'Hello' }); await idle(s); const ids = Object.values(s.threads).map(x => x.id); assert.ok(ids.length);
+  eng.remove(s.id); assert.ok(ids.every(id => eng.config.hidden.includes(id)), 'the transcripts of the deleted chat stay hidden');
+});
 test('restart: the transcript stays and nothing counts as running', async () => {
   const n = eng.sessions.size, first = [...eng.sessions.values()][0]; eng.stop();
   const e2 = new Engine({ seal: x => x, open: x => x }); assert.equal(e2.sessions.size, n); assert.deepEqual(e2.list(first).length, eng.list(first).length);
-  assert.ok(![...e2.sessions.values()].some(s => s.state === 'running'));
+  assert.ok(![...e2.sessions.values()].some(s => s.state === 'running')); e2.stop();
 });
-test.after(() => { eng.stop(); setTimeout(() => { fs.rmSync(HOME, { recursive: true, force: true }); process.exit(); }, 800).unref(); });
+test.after(async () => { eng.stop(); await fs.promises.rm(HOME, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); setTimeout(() => process.exit(), 100).unref(); });

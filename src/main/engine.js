@@ -130,12 +130,14 @@ class Engine extends EventEmitter {
   remove(id) {
     const s = this.sessions.get(id); if (!s) return;
     this.interrupt(id); for (const p of this.providers.values()) p.close(id);
-    if (s.src) { this.config.hidden.push(s.src.id); this.save('config'); } // do not import it again; the original file is never touched
+    this.hide(s.src?.id, ...Object.values(s.threads || {}).map(x => x.id)); // the original files are never touched
     this.sessions.delete(id); this.events.delete(id); store.deleteSession(id); setTimeout(() => store.wipe(store.p('workspaces', id)), 1500).unref(); // running programs release the folder first
    
     this.save('sessions'); this.emit('ui', 'removed', id);
   }
   // ---------- Chats from other apps ----------
+  /** Transcripts that must not be imported (again). */
+  hide(...ids) { ids = ids.filter(id => id && !this.config.hidden.includes(id)); if (ids.length) { this.config.hidden.push(...ids); this.save('config'); } }
   /** Keeps the list in step with Claude Code, the Claude app and Codex. A chat is only copied once the user continues it here. */
   async syncChats() {
     if (!this.config.imports || this.syncing) return 0;
@@ -236,7 +238,7 @@ class Engine extends EventEmitter {
       run.live.clear(); this.closeTools(s);
       const mark = reason => { s.stop = { reason, ts: Date.now(), name: acc.name, acc: acc.id }; if (reason !== 'done') this.upsert(s, { type: 'stop', reason, acc: acc.id, detail: reason === 'error' ? r.error : undefined }); };
       if (run.stopped || r.interrupted) { mark('user'); end = 'idle'; }
-      else if (r.lostThread && !lost.has(acc.id)) { lost.add(acc.id); delete s.threads[acc.id]; }
+      else if (r.lostThread && !lost.has(acc.id)) { lost.add(acc.id); this.hide(s.threads[acc.id]?.id); delete s.threads[acc.id]; }
       else if (r.limit) {
         mark('limit'); tried.add(acc.id); why = 'limit';
         await this.refresh(acc).catch(() => {});
@@ -302,7 +304,7 @@ class Engine extends EventEmitter {
     if (files.length) text += '\n\nAttached files:\n' + files.map(a => '- ' + a.path).join('\n');
     this.writeProtocol(s); fs.mkdirSync(store.p('workspaces', s.id), { recursive: true });
     const cb = {
-      thread: id => { s.threads[acc.id] = { id, seq: s.threads[acc.id]?.seq || 0 }; this.save('sessions'); },
+      thread: id => { if (s.threads[acc.id]?.id !== id) this.hide(s.threads[acc.id]?.id); s.threads[acc.id] = { id, seq: s.threads[acc.id]?.seq || 0 }; this.save('sessions'); },
       upsert: ev => { run.live.delete(ev.id); run.status = null; const e = this.upsert(s, { acc: acc.id, ...ev }); if (s.threads[acc.id]) s.threads[acc.id].seq = s.seq; return e; },
       delta: (id, kind, text) => { const l = run.live.get(id) || { kind, text: '', acc: acc.id }; l.text += text; run.live.set(id, l); this.emit('ui', 'delta', { sid: s.id, id, kind, text, acc: acc.id }); },
       status: text => { run.status = text; this.emit('ui', 'status', { sid: s.id, text }); },

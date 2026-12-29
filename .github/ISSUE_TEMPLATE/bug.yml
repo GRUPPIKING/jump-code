@@ -1,0 +1,22 @@
+name: Bug
+description: Something does not work
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes: { label: "What happened?", description: "Also say what you expected. Screenshots help." }
+    validations: { required: true }
+  - type: textarea
+    id: steps
+    attributes: { label: "How can we see it too?", placeholder: "1. Open ...\n2. Click ..." }
+    validations: { required: true }
+  - type: input
+    id: version
+    attributes: { label: Jump Code version, description: "Settings, General, at the bottom", placeholder: "1.1.1" }
+    validations: { required: true }
+  - type: dropdown
+    id: ai
+    attributes: { label: "Which AI?", multiple: true, options: [Claude, ChatGPT, Gemini, OpenCode, Other, Not related to an AI] }
+  - type: checkboxes
+    id: private
+    attributes: { label: Privacy, options: [{ label: "I removed email addresses, keys and private paths.", required: true }] }

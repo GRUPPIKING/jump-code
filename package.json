@@ -1,10 +1,16 @@
 {
   "name": "jump-code",
   "productName": "Jump Code",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "One desktop app for all your AI coding accounts: Claude Code, Codex, Gemini CLI and OpenCode in a single chat, with automatic account switching.",
   "author": "Da_Jumpingerrr",
   "license": "MIT",
+  "homepage": "https://github.com/GRUPPIKING/jump-code",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/GRUPPIKING/jump-code.git"
+  },
+  "bugs": "https://github.com/GRUPPIKING/jump-code/issues",
   "main": "src/main/main.js",
   "scripts": {
     "vendor": "node scripts/vendor.js",

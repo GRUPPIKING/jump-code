@@ -1,10 +1,27 @@
-<img src="src/ui/icon.png" width="96" align="right" alt="Jump Code icon: a Minecraft face with a crown">
+<div align="center">
+
+<img src="src/ui/icon.png" width="112" alt="Jump Code icon: a Minecraft face with a crown">
 
 # Jump Code
 
-One Windows desktop app for all your AI coding accounts. Claude Code, Codex (ChatGPT), Gemini CLI and OpenCode share a single chat, and when one account runs out of usage, the next one takes over and keeps working.
+**All your AI coding accounts in one Windows app.**<br>
+When one account runs out, the next one takes over and keeps working.
+
+[![Release](https://img.shields.io/github/v/release/GRUPPIKING/jump-code?color=e6c700)](https://github.com/GRUPPIKING/jump-code/releases/latest)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078d4)
+
+### [Download for Windows](https://github.com/GRUPPIKING/jump-code/releases/latest)
+
+</div>
 
 ![Jump Code after an account switch](docs/switch.png)
+
+Claude Code, Codex (ChatGPT), Gemini CLI and OpenCode share a single chat. Every step is written down while they work, so the next AI starts exactly where the last one stopped.
+
+| Effort sliders that burn | Seasons that change with the date |
+| :---: | :---: |
+| ![The effort sliders of Claude and ChatGPT](docs/effort.gif) | ![Snow, an Easter bunny, a pool and pumpkins on the composer](docs/seasons.gif) |
 
 ## What it does
 
@@ -15,7 +32,7 @@ One Windows desktop app for all your AI coding accounts. Claude Code, Codex (Cha
 - **Tokens per day, month and all time**, for all accounts together or each one alone.
 - **Your old chats come along.** Chats from Claude Code, the Claude app and Codex appear in the sidebar by themselves. Continue any of them with any AI; the originals stay unchanged.
 - **A skill library.** Every skill of every plugin works with every AI. Type `/` to pick one, or write your own. Ten starter skills are included.
-- **The interface takes on the color of the AI** you are talking to, and the effort slider burns.
+- **The interface takes on the color of the AI** you are talking to.
 - **Seasons.** Snow piles up on the composer until the bot shovels it away. There are fireworks at New Year, a rabbit that hides eggs at Easter and a pool in summer.
 - **Plugins.** On first start Jump Code finds the plugins and skills of Claude Code, the Claude app and Codex on your PC and copies them into one library. You can install more from the official catalog, from GitHub or from a folder.
 - **PC control.** Every AI can see the screen and use mouse, keyboard and programs. The permission mode decides whether it asks first. `Ctrl+Alt+Esc` stops everything.
@@ -27,7 +44,9 @@ One Windows desktop app for all your AI coding accounts. Claude Code, Codex (Cha
 
 ## Install
 
-Download `Jump-Code-Setup-x.y.z.exe` from the releases page and run it. The installer is not signed, so Windows SmartScreen shows a warning the first time.
+1. Download `Jump-Code-Setup-x.y.z.exe` from the [latest release](https://github.com/GRUPPIKING/jump-code/releases/latest) and run it.
+2. The installer is not signed, so Windows SmartScreen shows a warning the first time. Click **More info**, then **Run anyway**. Every installer is built by [GitHub Actions](https://github.com/GRUPPIKING/jump-code/actions) from the code you see here, and its checksum is in `SHA256SUMS.txt`.
+3. Open **Settings → Accounts** and connect your accounts. Jump Code opens the sign-in page of the provider.
 
 You need Windows 10 or 11. [Node.js](https://nodejs.org) is only needed when Jump Code has to install a missing program (Gemini CLI, for example), and [Git](https://git-scm.com) for diffs, worktrees and plugins from GitHub.
 
@@ -71,6 +90,10 @@ Everything is stored in `%USERPROFILE%\.jumpcode`. There is no telemetry.
 | `src/skills/` | the starter skills |
 | `src/locales/` | translations, English is the source language |
 
+## Contributing
+
+Bugs, ideas and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) explains how to start, and [SECURITY.md](SECURITY.md) how to report a security problem.
+
 ## Please note
 
 - Read the terms of your providers before you use several accounts with automatic switching. What they allow is between you and them, and it can change.
@@ -79,4 +102,4 @@ Everything is stored in `%USERPROFILE%\.jumpcode`. There is no telemetry.
 
 ## License
 
-[MIT](LICENSE). The app bundles [Preact](https://preactjs.com), [htm](https://github.com/developit/htm), [marked](https://marked.js.org), [DOMPurify](https://github.com/cure53/DOMPurify), [highlight.js](https://highlightjs.org), [xterm.js](https://xtermjs.org), [node-pty](https://github.com/microsoft/node-pty), [Lucide](https://lucide.dev) icons and the Source Serif 4 font (SIL Open Font License), each under its own license.
+[MIT](LICENSE). The app bundles [Preact](https://preactjs.com), [htm](https://github.com/developit/htm), [marked](https://marked.js.org), [DOMPurify](https://github.com/cure53/DOMPurify), [highlight.js](https://highlightjs.org), [xterm.js](https://xtermjs.org), [node-pty](https://github.com/microsoft/node-pty), [Lucide](https://lucide.dev) icons and the Source Serif 4 font (SIL Open Font License), each under its own license. The license texts are part of the app (`src/ui/vendor/licenses.txt`).
