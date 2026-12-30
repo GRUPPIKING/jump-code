@@ -9,10 +9,11 @@ export const html = (s, ...v) => raw(localize(s), ...v);
 export { render, useState, useEffect, useRef, useMemo, useCallback, Component, t, lang };
 
 // ---------- State ----------
-export const S = { ready: false, config: {}, accounts: [], sessions: {}, projects: [], tasks: [], plugins: [], view: { page: 'home' }, history: [], future: [], open: {}, toasts: [], draft: {}, pane: null, tab: 'code', login: {} };
+export const S = { ready: false, config: {}, accounts: [], sessions: {}, projects: [], tasks: [], plugins: [], view: { page: 'home' }, history: [], future: [], open: {}, finishes: new Map(), toasts: [], draft: {}, pane: null, tab: 'code', login: {} };
 let root = null, queued = false;
 export const mount = f => { root = f; };
-export function set(patch) { if (patch) Object.assign(S, patch); if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; root?.(); }); } }
+export function set(patch) { if (patch?.view && S.view.page === 'session' && (patch.view.page !== 'session' || patch.view.id !== S.view.id)) S.finishes.delete(S.view.id);
+  if (patch) Object.assign(S, patch); if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; root?.(); }); } }
 export const call = (m, ...a) => window.jump.call(m, ...a);
 export const run = (m, ...a) => call(m, ...a).catch(e => { toast(e.message, 'error'); });
 let toastId = 0;
@@ -71,6 +72,11 @@ export function choice(s, a) {
   const id = src.models?.[a.id] ?? a.model ?? a.models?.find(m => m.isDefault)?.id ?? a.models?.[0]?.id, m = a.models?.find(x => x.id === id);
   const effort = src.efforts?.[a.id] ?? a.effort ?? m?.effort ?? null;
   return { id, model: m, name: m ? niceModel(m) : id || t('Default'), effort: m?.efforts?.includes(effort) ? effort : null };
+}
+/** The AI of a session, or of the next one. */
+export function pickAi(s, id, patch) {
+  if (s) return run('update', s.id, { acc: id, ...patch });
+  set({ draft: { ...S.draft, acc: id, ...('ultra' in patch ? { ultra: patch.ultra } : {}), models: { ...S.draft.models, ...(patch.model ? { [id]: patch.model } : {}) }, efforts: { ...S.draft.efforts, ...(patch.effort ? { [id]: patch.effort } : {}) } } }); run('config', { acc: id });
 }
 export const niceModel = m => m.id === 'default' ? (/currently ([^)]+)/.exec(m.desc)?.[1] || m.desc?.split('·')[0].trim() || t('Default')) : m.name.replace(/^OpenCode( Zen)?\//i, '');
 

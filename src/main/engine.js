@@ -1,12 +1,13 @@
 'use strict';
 const fs = require('fs'), path = require('path'), { randomUUID } = require('crypto'), { EventEmitter } = require('events');
-const store = require('./store'), limits = require('./limits'), handoff = require('./handoff'), plugins = require('./plugins'), git = require('./git');
+const store = require('./store'), limits = require('./limits'), handoff = require('./handoff'), duo = require('./duo'), plugins = require('./plugins'), git = require('./git');
 const history = require('./history'), skills = require('./skills'), { Tokens } = require('./tokens');
 const { PROVIDERS } = require('./cli'), { t, setLanguage } = require('./i18n');
 const { Claude } = require('./providers/claude'), { Codex } = require('./providers/codex'), { Acp } = require('./providers/acp');
 
 const POLL_MS = 5 * 60000, TICK_MS = Number(process.env.JUMPCODE_TICK) || 15000;
-const DEFAULTS = { language: 'en', name: '', theme: 'dark', confetti: true, animations: true, sound: true, notify: true, autoSwitch: true, autoResume: true, strategy: 'order', noteAt: 92, mode: 'ask', acc: null, pc: true, trusted: [], sidebar: true, season: 'auto', imports: true, hidden: [] };
+const DEFAULTS = { language: 'en', name: '', theme: 'dark', confetti: true, animations: true, sound: true, notify: true, autoSwitch: true, autoResume: true, strategy: 'order', noteAt: 92, mode: 'ask', acc: null, pc: true, trusted: [], sidebar: true, season: 'auto', imports: true, hidden: [], duo: null };
+const LOOKING = ['read', 'search', 'web', 'ask', 'skill', 'plan'];
 const PUBLIC = a => { const { secretEnc, secret, count, ...r } = a; return { ...r, hasKey: !!secretEnc }; };
 
 class Engine extends EventEmitter {
@@ -112,7 +113,7 @@ class Engine extends EventEmitter {
   async create(o) {
     const id = randomUUID().slice(0, 13), project = this.projects.find(p => p.id === o.project);
     let cwd = o.cwd || project?.folder || null;
-    const s = { id, kind: o.kind || 'code', title: o.title || t('New session'), named: !!o.title, cwd, folder: cwd, project: project?.id || null, acc: o.acc || this.config.acc, models: {}, efforts: {}, mode: o.mode || this.config.mode, ultra: !!o.ultra, threads: {}, files: [], seq: 0, created: Date.now(), updated: Date.now(), state: 'idle' };
+    const s = { id, kind: o.kind || 'code', title: o.title || t('New session'), named: !!o.title, cwd, folder: cwd, project: project?.id || null, acc: o.acc || this.config.acc, models: {}, efforts: {}, mode: o.mode || this.config.mode, ultra: !!o.ultra, duo: o.duo || null, threads: {}, files: [], seq: 0, created: Date.now(), updated: Date.now(), state: 'idle' };
     if (!cwd) { cwd = s.cwd = store.p('workspaces', id, 'files'); s.folder = null; fs.mkdirSync(cwd, { recursive: true }); }
     if (o.model !== undefined && o.model !== null) s.models[s.acc] = o.model; if (o.effort) s.efforts[s.acc] = o.effort;
     if (o.worktree && s.folder) { const w = await git.worktree(s.folder, id); s.cwd = w.dir; s.branch = w.branch; }
@@ -120,11 +121,11 @@ class Engine extends EventEmitter {
   }
   update(id, p) {
     const s = this.get(id), patch = {};
-    for (const k of ['title', 'pinned', 'archived', 'unread', 'mode', 'acc', 'project', 'ultra']) if (k in p) patch[k] = p[k];
+    for (const k of ['title', 'pinned', 'archived', 'unread', 'mode', 'acc', 'project', 'ultra', 'duo']) if (k in p) patch[k] = p[k];
     if ('title' in p) patch.named = true;
     if (p.model !== undefined) s.models[p.acc || s.acc] = p.model;
     if (p.effort !== undefined) s.efforts[p.acc || s.acc] = p.effort;
-    if (p.mode && this.runs.has(id)) this.provider(this.account(this.runs.get(id).acc))?.setMode(id, p.mode);
+    if (p.mode && this.runs.has(id) && !this.role(s)) this.provider(this.account(this.runs.get(id).acc))?.setMode(id, p.mode);
     this.touch(s, patch);
   }
   remove(id) {
@@ -216,18 +217,25 @@ class Engine extends EventEmitter {
     const run = { asks: new Map(), live: new Map(), queue: [], started: Date.now(), stopped: false };
     this.runs.set(s.id, run);
     this.touch(s, { state: 'running', updated: Date.now(), waitUntil: null, pending: null, runningSince: run.started });
+    // Changes to the team apply from the next message on. A new message starts from the first step, everything else continues where it stopped.
+    run.duo = s.duo?.on && s.kind !== 'chat' ? structuredClone(s.duo) : null; run.stepAt = run.started;
+    if (run.duo) { for (const k of ['plan', 'check']) if (!this.account(run.duo[k]?.acc)) run.duo[k] = null; if (!run.duo.plan && !run.duo.check) run.duo = null; } // removed accounts leave the team, as the interface shows it
+    if (!run.duo) s.step = null; else if (!why || !s.step || (s.step.at !== 'build' && !run.duo[s.step.at])) s.step = duo.first(run.duo);
+    run.fresh = !!s.step && !s.step.shown; // a step that had to wait before it began still needs its card
     const tried = new Set(), lost = new Set();
     let end = null, lastError = '', resumed = why === 'resume'; if (resumed) why = null;
     while (!end) {
-      let acc = this.account(s.acc);
+      const role = this.role(s);
+      let acc = this.account(role ? run.as ||= role.acc : s.acc);
       const blocked = !acc || acc.enabled === false || acc.loggedIn === false || tried.has(acc.id) || limits.limitedUntil(this.usage[acc.id], this.modelFor(s, acc));
       if (blocked) {
         const next = this.config.autoSwitch || !acc ? limits.nextAccount(this.accounts, this.usage, { exclude: tried, strategy: this.config.strategy }) : null;
         if (!next) { end = this.accounts.some(a => a.enabled !== false && a.loggedIn !== false) ? 'waiting' : 'nologin'; break; }
         why = acc?.loggedIn === false ? 'auth' : 'limit';
-        s.acc = next.id; acc = next;
+        if (role) run.as = next.id; else s.acc = next.id; acc = next;
       }
-      if (s.lastAcc && s.lastAcc !== acc.id) {
+      if (run.fresh) { run.fresh = false; run.first = true; this.upsert(s, { type: 'duo', ...s.step, acc: acc.id, name: acc.name, provider: acc.provider, model: this.modelFor(s, acc) }); s.step.shown = true; }
+      else if (s.lastAcc && s.lastAcc !== acc.id) {
         const from = this.account(s.lastAcc);
         this.upsert(s, { type: 'switch', from: s.lastAcc, to: acc.id, fromName: from?.name || 'AI', toName: acc.name, fromProvider: from?.provider, toProvider: acc.provider, reason: why || 'manual' });
         if (why) this.emit('ui', 'switched', { sid: s.id, title: s.title, from: from && PUBLIC(from), to: PUBLIC(acc), reason: why });
@@ -235,7 +243,7 @@ class Engine extends EventEmitter {
       s.lastAcc = acc.id; run.acc = acc.id; this.touch(s, {});
       const r = await this.attempt(s, run, acc, input, why, resumed).catch(e => ({ error: e.message, missing: e.code === 'NOCLI' }));
       for (const [id, l] of run.live) if (l.kind === 'text' && l.text.trim()) this.upsert(s, { id, type: 'text', text: l.text, partial: true, acc: acc.id });
-      run.live.clear(); this.closeTools(s);
+      run.live.clear(); run.first = false; this.closeTools(s);
       const mark = reason => { s.stop = { reason, ts: Date.now(), name: acc.name, acc: acc.id }; if (reason !== 'done') this.upsert(s, { type: 'stop', reason, acc: acc.id, detail: reason === 'error' ? r.error : undefined }); };
       if (run.stopped || r.interrupted) { mark('user'); end = 'idle'; }
       else if (r.lostThread && !lost.has(acc.id)) { lost.add(acc.id); this.hide(s.threads[acc.id]?.id); delete s.threads[acc.id]; }
@@ -249,9 +257,16 @@ class Engine extends EventEmitter {
       else if (r.error) { mark('error'); end = 'error'; }
       else {
         s.stop = { reason: 'done', ts: Date.now(), name: acc.name, acc: acc.id }; end = 'idle';
-        this.upsert(s, { type: 'turn', ms: Date.now() - run.started, tokens: r.tokens, acc: acc.id });
+        this.upsert(s, { type: 'turn', ms: Date.now() - run.stepAt, tokens: r.tokens, acc: acc.id });
         if (!['claude', 'codex'].includes(acc.provider)) this.tokens.record(acc.id, r.tokens);
         if (s.threads[acc.id]) s.threads[acc.id].seq = s.seq;
+        if (run.duo) {
+          const done = s.step, card = this.list(s).findLast(e => e.type === 'duo');
+          if (done.at === 'check' && run.mark) this.upsert(s, { id: card.id, type: 'duo', verdict: run.mark === 'FIX' ? 'fix' : 'ok' });
+          s.step = duo.next(run.duo, done, run.mark, this.list(s).some(e => e.seq > card.seq && e.type === 'tool' && !LOOKING.includes(e.kind)));
+          if (s.step) { end = null; why = null; resumed = false; tried.clear(); Object.assign(run, { fresh: true, as: null, mark: null, stepAt: Date.now() }); }
+          else s.lastAcc = s.acc;
+        }
         this.refresh(acc).catch(() => {}).then(() => this.maybeNote(s, acc));
       }
     }
@@ -263,17 +278,21 @@ class Engine extends EventEmitter {
       Object.assign(patch, { waitUntil: free.length ? Math.min(...free) : Date.now() + 15 * 60000, pending: input?.id || true, heldQueue: queue });
     } else if (end === 'nologin') { patch.state = 'error'; this.upsert(s, { type: 'notice', level: 'error', text: t('No signed-in account available. Please connect one in the settings.') + (lastError ? '\n' + lastError.slice(0, 500) : '') }); }
     this.touch(s, patch); this.writeProtocol(s);
-    this.emit('ui', 'finished', { sid: s.id, title: s.title, state: patch.state, waitUntil: patch.waitUntil });
     const next = [...(end === 'waiting' ? [] : s.heldQueue || []), ...(end === 'waiting' ? [] : queue)];
+    if (patch.state !== 'idle' || (s.stop?.reason === 'done' && !next.length && !run.stopped)) {
+      this.emit('ui', 'finished', { sid: s.id, title: s.title, state: patch.state, waitUntil: patch.waitUntil });
+    }
     if (end !== 'waiting') s.heldQueue = null;
     if (next.length && end === 'idle' && !run.stopped) { await this.send(s.id, next[0]); const r2 = this.runs.get(s.id); if (r2) { r2.queue.push(...next.slice(1).map(q => ({ qid: randomUUID(), ...q }))); this.touch(s, {}); } }
   }
-  modelFor(s, a) { return s.models[a.id] ?? a.model ?? null; }
+  /** Duo mode: account, model and level of the running step, unless it is the builder, who uses the normal choice of the session. */
+  role(s) { const team = this.runs.get(s.id)?.duo; return team && s.step && s.step.at !== 'build' ? team[s.step.at] : null; }
+  modelFor(s, a) { const r = this.role(s); return (r?.acc === a.id ? r.model : s.models[a.id]) ?? a.model ?? null; }
   modelInfo(s, a) { const id = this.modelFor(s, a) || a.models?.find(m => m.isDefault)?.id || 'default'; return a.models?.find(x => x.id === id); }
   /** Ultracode is a switch of Claude Code and needs a model with the level xhigh. */
-  ultraFor(s, a) { return !!s.ultra && s.kind !== 'chat' && a.provider === 'claude' && !!this.modelInfo(s, a)?.efforts?.includes('xhigh'); }
+  ultraFor(s, a) { return !!s.ultra && !this.role(s) && s.kind !== 'chat' && a.provider === 'claude' && !!this.modelInfo(s, a)?.efforts?.includes('xhigh'); }
   effortFor(s, a) {
-    const want = s.efforts[a.id] ?? a.effort ?? null, m = this.modelInfo(s, a);
+    const r = this.role(s), want = (r?.acc === a.id ? r.effort : s.efforts[a.id]) ?? a.effort ?? null, m = this.modelInfo(s, a);
     return want && (!m || m.efforts?.includes(want)) ? want : null;
   }
   system(s) {
@@ -285,8 +304,9 @@ class Engine extends EventEmitter {
     return { command: process.execPath, args: [path.join(__dirname, '..', 'pc', 'server.js').replace('app.asar' + path.sep, 'app.asar.unpacked' + path.sep)], env: { ELECTRON_RUN_AS_NODE: '1' } };
   }
   job(s, acc, input, attachments) {
-    const own = plugins.forAccount(acc);
-    return { session: s, thread: s.threads[acc.id] || {}, cwd: s.cwd, input, attachments, model: this.modelFor(s, acc), effort: this.effortFor(s, acc), ultra: this.ultraFor(s, acc), mode: s.kind === 'chat' && !['claude', 'codex'].includes(acc.provider) ? 'plan' : s.kind === 'chat' ? 'ask' : s.mode, system: this.system(s), plugins: s.kind === 'chat' ? [] : own.dirs, skillRoots: own.skillRoots, addDir: store.p('workspaces', s.id), pc: this.pcServer(s) };
+    const own = plugins.forAccount(acc), look = !!this.role(s); // planner and checker only look
+    const std = s.duo && acc.provider !== 'claude' ? this.modelInfo(s, acc) : null; // steps can share a thread that remembers the model and effort of the step before
+    return { look, session: s, thread: s.threads[acc.id] || {}, cwd: s.cwd, input, attachments, model: this.modelFor(s, acc) ?? std?.id ?? null, effort: this.effortFor(s, acc) ?? std?.effort ?? null, ultra: this.ultraFor(s, acc), mode: s.kind === 'chat' && !['claude', 'codex'].includes(acc.provider) ? 'plan' : s.kind === 'chat' ? 'ask' : look ? (acc.provider !== 'claude' ? 'plan' : s.mode === 'plan' ? 'ask' : s.mode) : s.mode, system: this.system(s), plugins: s.kind === 'chat' ? [] : own.dirs, skillRoots: own.skillRoots, addDir: store.p('workspaces', s.id), pc: this.pcServer(s) };
   }
   /** "/plugin:skill text": Claude and Codex understand skills themselves, the others are pointed to the file. */
   useSkill(acc, text) {
@@ -296,24 +316,28 @@ class Engine extends EventEmitter {
     return { text: `Use the skill "${x.skill.skill}": read ${x.skill.file} and follow it.\n\n${x.rest}`.trim() };
   }
   async attempt(s, run, acc, input, why, resumed) {
-    const all = this.list(s), th = s.threads[acc.id], { text: asked, skill } = input ? this.useSkill(acc, input.text) : {};
+    const all = this.list(s), th = s.threads[acc.id], { text: asked, skill } = input && s.step?.at === 'check' ? { text: input.text } : input ? this.useSkill(acc, input.text) : {};
     if (input) input = { ...input, text: asked };
     const known = th?.seq || 0;
-    const unseen = all.some(e => e.seq > known && !['stop', 'notice', 'turn'].includes(e.type));
+    const unseen = all.some(e => e.seq > known && !['stop', 'notice', 'turn', 'duo'].includes(e.type));
     let text;
-    if (th && known >= (input?.seq || 0) && !unseen) text = 'Please continue exactly where you stopped.';
+    if (th && known >= (input?.seq || 0) && !unseen) text = run.first && input ? 'The request was:\n\n' + input.text : 'Please continue exactly where you stopped.';
     else text = handoff.compose({ session: s, events: all, missed: all.filter(e => e.seq > known), input, reason: why || (resumed ? 'limit' : null), returning: !!known, names: this.names(), file: this.protocolFile(s) });
+    if (run.duo) { const name = id => this.account(id)?.name || 'Another AI'; text += '\n\n' + duo.brief(run.duo, s.step, { plan: name(run.duo.plan?.acc), build: name(s.acc), check: name(run.duo.check?.acc) }); }
     const files = (input?.attachments || []).filter(a => !/^image\/(png|jpeg|gif|webp)$/.test(a.mime));
     if (files.length) text += '\n\nAttached files:\n' + files.map(a => '- ' + a.path).join('\n');
     this.writeProtocol(s); fs.mkdirSync(store.p('workspaces', s.id), { recursive: true });
     const cb = {
       thread: id => { if (s.threads[acc.id]?.id !== id) this.hide(s.threads[acc.id]?.id); s.threads[acc.id] = { id, seq: s.threads[acc.id]?.seq || 0 }; this.save('sessions'); },
-      upsert: ev => { run.live.delete(ev.id); run.status = null; const e = this.upsert(s, { acc: acc.id, ...ev }); if (s.threads[acc.id]) s.threads[acc.id].seq = s.seq; return e; },
+      upsert: ev => {
+        run.live.delete(ev.id); run.status = null;
+        if (ev.type === 'text' && this.role(s)) { const x = duo.read(ev.text); if (x.mark) { run.mark = x.mark; ev = { ...ev, text: x.text.trim() ? x.text : t('Nothing to fix.') }; } }
+        const e = this.upsert(s, { acc: acc.id, ...ev }); if (s.threads[acc.id]) s.threads[acc.id].seq = s.seq; return e; },
       delta: (id, kind, text) => { const l = run.live.get(id) || { kind, text: '', acc: acc.id }; l.text += text; run.live.set(id, l); this.emit('ui', 'delta', { sid: s.id, id, kind, text, acc: acc.id }); },
       status: text => { run.status = text; this.emit('ui', 'status', { sid: s.id, text }); },
       context: c => this.touch(s, { context: c }),
       model: m => { if (s.model !== m) this.touch(s, { model: m }); },
-      mode: m => this.touch(s, { mode: m }),
+      mode: m => { if (!this.role(s)) this.touch(s, { mode: m }); },
       commands: c => { this.commands.set(s.id, c); acc.commands = c.slice(0, 400); this.emit('ui', 'commands', { sid: s.id, commands: c }); },
       windows: w => { if (!w) return; const x = (k, id, kind, label) => w[k] && { id, kind, label, used: Math.round(w[k].utilization * 100), resetsAt: w[k].resetsAt * 1000 }; this.setUsage(acc, { partial: true, windows: [x('five_hour', '5h', '5h', '5-hour limit'), x('seven_day', 'week', 'week', 'Weekly · all models')].filter(Boolean) }); },
       ask: req => run.stopped ? null : new Promise(resolve => {
@@ -373,6 +397,8 @@ class Engine extends EventEmitter {
     }
     for (const s of this.sessions.values()) {
       if (s.state !== 'waiting' || this.runs.has(s.id) || !this.config.autoResume) continue;
+      const r = s.duo?.on && s.step && s.duo[s.step.at], a = r && this.account(r.acc);
+      if (a && !this.config.autoSwitch && (a.enabled === false || a.loggedIn === false || limits.limitedUntil(this.usage[a.id], r.model ?? a.model))) continue; // without switching, this step has to wait for its own account
       const next = limits.nextAccount(this.accounts, this.usage, { strategy: this.config.strategy });
       if (next) { if (limits.limitedUntil(this.usage[s.acc], this.modelFor(s, this.account(s.acc) || next))) s.acc = next.id; this.turn(s, this.list(s).find(e => e.id === s.pending), 'limit').catch(e => this.fail(s, e)); }
     }

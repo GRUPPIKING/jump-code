@@ -1,6 +1,7 @@
-import { S, set, call, run, toast, go, html, t, useState, useEffect, useRef, useMemo, Component, Icon, Logo, AI, acc, plan, EFFORT, MODES, base, when, clock, dur, choice, niceModel, md, Pop, Diff, diffLines, count, greeting } from './lib.js';
+import { S, set, call, run, toast, go, html, t, useState, useEffect, useRef, useMemo, Component, Icon, Logo, AI, acc, plan, EFFORT, MODES, base, when, clock, dur, choice, niceModel, md, Pop, Diff, diffLines, count, greeting, pickAi } from './lib.js';
 import { Head, theme } from './fx.js';
 import { Effort, effortName } from './effort.js';
+import { DuoButton, DuoPicker, DuoStep } from './duo.js';
 import { show as play } from './show.js';
 import { Season } from './season.js';
 
@@ -53,6 +54,7 @@ class Row extends Component {
     if (e.type === 'user') return html`<div class="user"><div class="bubble">${e.attachments?.length ? html`<div class="atts">${e.attachments.map(a => html`<${Thumb} a=${a} />`)}</div>` : null}<div class="utext">${e.text}</div></div><div class="mini"><span>${clock(e.ts)}</span><button class="ib s" aria-label="Copy" onClick=${() => { run('copy', e.text); toast(t('Copied')); }}><${Icon} n="copy" s=${13} /></button></div></div>`;
     if (e.type === 'text') return html`<div class="msg"><div class="md" dangerouslySetInnerHTML=${{ __html: md(e.text) }}></div>${e.partial && html`<span class="mute">Interrupted here</span>`}</div>`;
     if (e.type === 'switch') return html`<div class="switch-ev"><span class="line"></span><span class="hop"><${Logo} p=${e.fromProvider} s=${18} /><b>${e.fromName}</b><${Icon} n="arrow-right" s=${14} /><${Logo} p=${e.toProvider} s=${18} /><b>${e.toName}</b></span><button class="link" onClick=${() => set({ pane: 'protocol' })}>${REASON[e.reason] || t('Switched')} · ${t('protocol handed over')}</button><span class="line"></span></div>`;
+    if (e.type === 'duo') return html`<${DuoStep} e=${e} />`;
     if (e.type === 'notice') return html`<div class=${'notice ' + (e.level || '')}><${Icon} n=${e.level === 'error' ? 'triangle-alert' : e.level === 'note' ? 'scroll-text' : 'info'} s=${15} /><div>${e.level === 'note' && html`<b>Handover note for the next AI</b>`}<div style="white-space:pre-wrap">${e.text}</div></div></div>`;
     if (e.type === 'stop') return e.reason === 'limit' || e.reason === 'auth' ? null : html`<div class=${'notice ' + (e.reason === 'error' ? 'error' : '')}><${Icon} n=${e.reason === 'error' ? 'triangle-alert' : 'square'} s=${15} /><div style="white-space:pre-wrap">${e.reason === 'error' ? e.detail || t('Something went wrong.') : t('Stopped.')}</div>${last && html`<button class="btn s" onClick=${() => run('resume', sid)}>Continue</button>`}</div>`;
     if (e.type === 'turn') return html`<div class="turn-ev"><span>${dur(e.ms)}</span></div>`;
@@ -130,8 +132,7 @@ export function AiPicker({ s, onClose, anchor }) {
   const apply = (id, patch, e) => {
     const r = e?.currentTarget?.getBoundingClientRect?.(); if (id !== cur?.id) theme(acc(id)?.provider, r?.left + 20, r?.top + 12);
     if (id !== cur?.id && r && ['gemini', 'opencode'].includes(acc(id)?.provider) && !choice(s, acc(id)).model?.efforts?.length) hello(acc(id), r);
-    if (s) run('update', s.id, { acc: id, ...patch });
-    else { set({ draft: { ...S.draft, acc: id, ...('ultra' in patch ? { ultra: patch.ultra } : {}), models: { ...S.draft.models, ...(patch.model ? { [id]: patch.model } : {}) }, efforts: { ...S.draft.efforts, ...(patch.effort ? { [id]: patch.effort } : {}) } } }); run('config', { acc: id }); }
+    pickAi(s, id, patch);
   };
   const std = a?.models?.find(m => m.id === 'default'), all = (a?.models || []).filter(m => m.id === c.id || !std || m === std || niceModel(m) !== niceModel(std)), list = all.filter(m => q ? (m.name + m.id).toLowerCase().includes(q.toLowerCase()) : more || !m.more || m.id === c.id).slice(0, 80);
   return html`<${Pop} onClose=${onClose} cls=${'ai-pop ' + anchor} label="Choose an AI">
@@ -143,7 +144,7 @@ export function AiPicker({ s, onClose, anchor }) {
 }
 
 // ================= Composer =================
-const LOCAL = [{ name: 'account', desc: t('Switch AI or account') }, { name: 'limits', desc: t('Show the usage limits of all accounts') }, { name: 'protocol', desc: t('Show the protocol of this session') }, { name: 'plan', desc: t('Turn plan mode on or off') }, { name: 'terminal', desc: t('Open a terminal') }, { name: 'new', desc: t('New session') }];
+const LOCAL = [{ name: 'account', desc: t('Switch AI or account') }, { name: 'limits', desc: t('Show the usage limits of all accounts') }, { name: 'protocol', desc: t('Show the protocol of this session') }, { name: 'plan', desc: t('Turn plan mode on or off') }, { name: 'duo', desc: t('Let several AIs work together') }, { name: 'terminal', desc: t('Open a terminal') }, { name: 'new', desc: t('New session') }];
 /** Everything that can follow a slash: app commands, commands of the AI, and every skill of every plugin. */
 function slashList(q, a, native) {
   const lib = (S.skills || []).filter(x => !x.for || x.for === a?.provider), have = new Set(lib.flatMap(x => [x.id, x.skill])), rank = x => (x.name.toLowerCase().startsWith(q) || x.short?.toLowerCase().startsWith(q) ? 0 : x.name.toLowerCase().includes(q) ? 1 : 2);
@@ -169,7 +170,7 @@ export function Composer({ s }) {
     setSug(null);
   }
   function local(n) {
-    if (n === 'account') setMenu('ai'); else if (n === 'limits') set({ usageOpen: true }); else if (n === 'protocol') s && set({ pane: 'protocol' }); else if (n === 'terminal') s && set({ pane: 'terminal' }); else if (n === 'plan') setMode(mode.id === 'plan' ? 'ask' : 'plan'); else if (n === 'new') go({ page: 'home' }); else return false;
+    if (n === 'account') setMenu('ai'); else if (n === 'duo') setMenu(chat ? null : 'duo'); else if (n === 'limits') set({ usageOpen: true }); else if (n === 'protocol') s && set({ pane: 'protocol' }); else if (n === 'terminal') s && set({ pane: 'terminal' }); else if (n === 'plan') setMode(mode.id === 'plan' ? 'ask' : 'plan'); else if (n === 'new') go({ page: 'home' }); else return false;
     return true;
   }
   function choose(x) {
@@ -184,7 +185,7 @@ export function Composer({ s }) {
     const msg = { text: v || t('Take a look at the attachment.'), attachments: files };
     try {
       let id = s?.id;
-      if (!s) { const x = S.draft; const n = await call('create', { kind: S.tab, cwd: chat ? null : x.cwd, worktree: !chat && x.worktree, project: x.project, acc: x.acc, model: x.models?.[x.acc], effort: x.efforts?.[x.acc], ultra: x.ultra, mode: x.mode }); id = n.id; S.sessions[id] = n; }
+      if (!s) { const x = S.draft; const n = await call('create', { kind: S.tab, cwd: chat ? null : x.cwd, worktree: !chat && x.worktree, project: x.project, acc: x.acc, model: x.models?.[x.acc], effort: x.efforts?.[x.acc], ultra: x.ultra, duo: x.duo, mode: x.mode }); id = n.id; S.sessions[id] = n; }
       setText(''); setFiles([]); await call('send', id, msg); if (!s) go({ page: 'session', id });
     } catch (e) { setText(v); toast(e.message, 'error'); }
   }
@@ -212,6 +213,7 @@ export function Composer({ s }) {
     </div>
     <div class="under">${s ? html`<span class="mute ell" title=${s.cwd}>${s.kind === 'chat' ? 'Chat' : s.folder ? html`<${Icon} n=${s.branch ? 'git-branch' : 'folder'} s=${14} />${base(s.folder)}${s.branch ? ' · ' + s.branch : ''}` : t('No folder')}</span>` : chat ? html`<span class="mute">Chat that changes nothing on your PC</span>` : html`<${FolderPick} menu=${menu} setMenu=${setMenu} />`}
       <span class="grow"></span>
+      ${!chat && a && html`<span class="rel"><${DuoButton} s=${s} onClick=${() => setMenu(menu === 'duo' ? null : 'duo')} />${menu === 'duo' && html`<${DuoPicker} s=${s} anchor=${s ? 'up' : 'dn'} onClose=${() => setMenu(null)} />`}</span>`}
       <span class="rel"><button class="pick-ai" data-pop onClick=${() => setMenu(menu === 'ai' ? null : 'ai')}>${a ? html`<${Logo} p=${a.provider} s=${15} /><span>${a.name}</span><b>${c.name}</b>${c.effort && html`<span class="mute">${effortName(a.provider, c.effort)}</span>`}${canUltra(s, a, c) && (s || S.draft).ultra && html`<em class="ultra-t">Ultracode</em>`}` : t('Connect an account')}<${Icon} n="chevron-down" s=${13} /></button>${menu === 'ai' && html`<${AiPicker} s=${s} anchor=${s ? 'up' : 'dn'} onClose=${() => setMenu(null)} />`}</span></div>
   </div>`;
 }

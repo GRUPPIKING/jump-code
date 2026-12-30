@@ -27,6 +27,7 @@ Claude Code, Codex (ChatGPT), Gemini CLI and OpenCode share a single chat. Every
 
 - **Several accounts per provider.** Two Claude accounts, one ChatGPT, one Gemini, or any other mix. Each account has its own profile folder.
 - **Automatic switching.** When a limit is reached in the middle of a task, the next account in your order continues. When every account is empty, the session waits for the reset and then goes on by itself.
+- **Duo mode.** Several AIs share one task: one plans, one builds, one checks, and what the check finds gets repaired (at most twice). You choose account, model and effort for every step.
 - **A protocol for the next AI.** Every request, every step and the exact point where work stopped is written down as it happens and handed over. No model is needed for that, so it also works when the old account is already empty.
 - **All limits in one place**, with confetti when one resets: small for the 5-hour limit, huge for the weekly one.
 - **Tokens per day, month and all time**, for all accounts together or each one alone.
@@ -80,6 +81,7 @@ Everything is stored in `%USERPROFILE%\.jumpcode`. There is no telemetry.
 | Path | Content |
 | --- | --- |
 | `src/main/engine.js` | sessions, turns, switching, waiting, scheduled tasks |
+| `src/main/duo.js` | duo mode: who comes next and what each AI is told |
 | `src/main/limits.js` | normalizes limits, detects resets, picks the next account |
 | `src/main/handoff.js` | the protocol and the handover text |
 | `src/main/providers/` | one adapter per interface |

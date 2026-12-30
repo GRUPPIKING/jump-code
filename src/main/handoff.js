@@ -6,6 +6,7 @@ const line = (s, n) => cut(String(s || '').replace(/\s+/g, ' '), n);
 const time = ts => ts ? new Date(ts).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : '--:--';
 const RESULT = { done: 'ok', error: 'failed', running: 'running', stopped: 'interrupted' };
 const REASON = { limit: 'usage limit reached', auth: 'sign-in expired', manual: 'switched by the user', user: 'stopped by the user', error: 'error', done: 'finished', crash: 'the app was closed' };
+const STEP = { plan: 'plans', build: 'builds', check: 'checks' };
 
 function facts(events) {
   const files = new Map();
@@ -47,14 +48,15 @@ function steps(events, names = {}, long = 1500) {
     else if (e.type === 'text') rows.push(`- ${time(e.ts)} ${who}: ${cut(e.text, long).replace(/\n+/g, '\n  ')}${e.partial ? ' [cut off]' : ''}`);
     else if (e.type === 'tool' && !e.parent) rows.push(`- ${time(e.ts)} ${who} → ${line(e.title || e.name, 200)}: ${RESULT[e.status] || e.status}${e.status === 'error' ? ` (${line(e.output, 240)})` : ''}`);
     else if (e.type === 'switch') rows.push(`- ${time(e.ts)} Switched: ${e.fromName} → ${e.toName} (${REASON[e.reason] || e.reason})`);
+    else if (e.type === 'duo') rows.push(`- ${time(e.ts)} Duo mode: ${e.name} ${STEP[e.at]}${e.verdict ? e.verdict === 'ok' ? ' (result: all good)' : ' (result: has to be repaired)' : ''}`);
     else if (e.type === 'stop') rows.push(`- ${time(e.ts)} ${who} stopped: ${REASON[e.reason] || e.reason}`);
   }
   return rows;
 }
 
 /** max only limits the history. The newest steps always stay in, and so does the first request. */
-function protocol(session, events, names, max = Infinity) {
-  const rows = steps(events, names, max === Infinity ? 20000 : 1500);
+function protocol(session, events, names, max = Infinity, long = max === Infinity ? 20000 : 1500) {
+  const rows = steps(events, names, long);
   let len = 0, i = rows.length;
   while (i > 0 && len + rows[i - 1].length < max) len += rows[--i].length;
   const kept = rows.slice(i);
@@ -65,14 +67,14 @@ function protocol(session, events, names, max = Infinity) {
 /** Text for the account that takes over. missed = events this account has not seen yet. */
 function compose({ session, events, missed, input, reason, returning, names, file }) {
   const past = missed.filter(e => !(input && e.seq === input.seq) && e.type !== 'stop' && e.type !== 'notice');
-  if (!past.some(e => e.type !== 'switch')) return input ? input.text : 'Please continue where you stopped.';
+  if (!past.some(e => !['switch', 'duo', 'turn'].includes(e.type))) return input ? input.text : 'Please continue where you stopped.';
   const takeover = reason === 'limit' || reason === 'auth';
   const all = events.filter(e => !(input && e.seq === input.seq) || takeover);
   const parts = ['<handover>\n' + (takeover
     ? 'The previous AI had to stop in the middle of its work. You now take over seamlessly. It wrote everything down:'
     : 'So far this conversation ran (partly) with another AI. Now it is your turn. This was written down:')];
   if (session.aiNote?.text) parts.push('## Note left by the previous AI\n' + cut(session.aiNote.text, 4000));
-  parts.push(protocol(session, returning ? past : all, names, session.src ? 40000 : 14000));
+  parts.push(protocol(session, returning ? past : all, names, session.src || session.step ? 40000 : 14000, session.step ? 12000 : undefined)); // a plan must not be cut off
   if (returning) parts.push('You already know the beginning of the conversation. The protocol above only covers what happened since then.');
   if (file) parts.push(`Full protocol, in case you need more detail: ${file}`);
   parts.push('Read this briefly. For code, check the real state of the folder, because the files take precedence over the protocol. Then continue exactly where work stopped. Do not repeat finished work, do not retell the protocol, and answer in the language of the user.\n</handover>');

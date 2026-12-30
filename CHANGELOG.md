@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.4.2
+
+New
+- Duo mode: several AIs share one task. One plans, one builds, one checks, and what the check finds gets repaired. You choose account, model and effort for every step, for example Claude plans, ChatGPT builds and Gemini checks. Planning and checking can each be switched off
+- When a task is finished, a banner with the chat title appears at the top right. Click it to open the chat
+
+Changed
+- FINISHED is now a very big white neon word with a green glow behind the chat. After one minute it turns into a few small, dim words
+- Any click or key brings the normal background back
+
 ## 1.3.0
 
 New

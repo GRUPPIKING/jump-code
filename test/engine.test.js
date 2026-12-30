@@ -61,6 +61,35 @@ test('ultracode: only with a fitting model, and results from the background are 
   const chat = await eng.create({ kind: 'chat', acc: A.id, ultra: true }); assert.equal(eng.ultraFor(chat, A), false);
   const z = await eng.create({ acc: A.id }); await eng.send(z.id, { text: 'workflow forever' }); await until(() => texts(z).some(x => x.startsWith('text:Started.')), 'start'); await sleep(150); assert.ok(eng.runs.has(z.id), 'still running'); eng.interrupt(z.id); await idle(z); assert.ok(texts(z).includes('stop:user'));
 });
+test('duo mode: plan, build, check, repair, check, with own models and read-only roles', async () => {
+  const P = mk('Planner', { email: 'p@x', used: 1, duo: ['The plan. ' + 'x'.repeat(3000) + ' END', 'Bug in line 3.\n\nDUO: FIX', '**DUO: OK**'] }), D = mk('Builder', { email: 'd@x', used: 1, duo: ['build 1', 'build 2'] });
+  await until(() => eng.usage[P.id] && eng.usage[D.id], 'limits');
+  const team = { on: true, plan: { acc: P.id, model: 'big', effort: 'max' }, check: { acc: P.id, model: 'small', effort: 'low' } }, said = a => fs.readFileSync(path.join(a._dir, 'prompts.txt'), 'utf8').split('\n=====\n').slice(0, -1), args = a => fs.readFileSync(path.join(a._dir, 'args.txt'), 'utf8').trim().split('\n');
+  const s = await eng.create({ acc: D.id, model: 'mid', duo: team }); ui.length = 0; await eng.send(s.id, { text: 'Build a game' }); await idle(s);
+  assert.deepEqual(eng.list(s).filter(e => e.type === 'duo').map(e => [e.at, e.name, e.model, e.verdict]), [['plan', 'Planner', 'big', undefined], ['build', 'Builder', 'mid', undefined], ['check', 'Planner', 'small', 'fix'], ['build', 'Builder', 'mid', undefined], ['check', 'Planner', 'small', 'ok']]);
+  assert.ok(!texts(s).some(x => x.includes('DUO:')), 'the signal is hidden'); assert.ok(!eng.list(s).some(e => e.type === 'switch')); assert.equal(ui.filter(([k]) => k === 'finished').length, 1); assert.equal(s.step, null); assert.equal(s.acc, D.id);
+  const p = said(P), d = said(D); assert.match(p[0], /^Build a game\n\n\[Duo mode\].*PLANNER/); assert.ok(d[0].includes(' END') && /BUILDER/.test(d[0]), 'the whole plan arrives'); assert.ok(p[1].includes('game.js') && /CHECKER/.test(p[1])); assert.ok(d[1].includes('Bug in line 3.'));
+  assert.ok(args(P).every(x => x.includes('--disallowedTools Edit,Write'))); assert.match(args(P)[0], /--model big --effort max/); assert.match(args(P)[1], /--model small --effort low/); assert.ok(!args(D).some(x => x.includes('disallowedTools')));
+  // only a question: the planner answers and nobody else starts
+  set(P._dir, { email: 'p@x', used: 1, duo: ['It is 4.\nDUO: DONE'] }); await eng.send(s.id, { text: '2+2?' }); await idle(s); assert.equal(texts(s).filter(x => x === 'text:It is 4.').length, 1); assert.equal(said(D).length, 2);
+  // stopped while checking: continues with the check, not from the start
+  set(P._dir, { email: 'p@x', used: 1, duo: ['hang'] }); set(D._dir, { email: 'd@x', used: 1, duo: ['build 3'] }); eng.update(s.id, { duo: { ...team, plan: null } }); await eng.send(s.id, { text: 'More' }); await until(() => s.step?.at === 'check' && eng.runs.get(s.id)?.live.size, 'check'); eng.interrupt(s.id); await idle(s);
+  const n = eng.list(s).length; set(P._dir, { email: 'p@x', used: 1, duo: ['Fine. DUO: OK'] }); eng.resume(s.id); await idle(s); assert.ok(!eng.list(s).slice(n).some(e => ['duo', 'switch'].includes(e.type)) && texts(s).includes('text:Fine.')); assert.equal(eng.list(s).findLast(e => e.type === 'duo').verdict, 'ok');
+  // the checker is empty: another account checks, the builder stays
+  set(P._dir, { email: 'p@x', used: 100, duo: ['limit'] }); set(A._dir, { email: 'a@x', used: 0, duo: ['Good. DUO: OK'] }); set(D._dir, { email: 'd@x', used: 1, duo: ['build 4'] }); await eng.refresh(A); await eng.send(s.id, { text: 'Again' }); await idle(s);
+  assert.ok(texts(s).includes('text:Good.'), texts(s).slice(-9).join('\n')); assert.equal(s.acc, D.id); assert.match(args(A)[0], /disallowedTools/);
+  // without switching: an empty planner waits for its own account, once, and then the step gets its card
+  const auto = eng.config.autoSwitch; eng.config.autoSwitch = false; set(P._dir, { email: 'p@x', used: 100 }); set(D._dir, { email: 'd@x', used: 1, duo: ['build 5'] }); delete eng.usage[P.id].limited; await eng.refresh(P); await eng.refresh(D);
+  const w = await eng.create({ acc: D.id, duo: { ...team, check: null } }); ui.length = 0; await eng.send(w.id, { text: 'Wait' }); await until(() => w.state === 'waiting' && !eng.runs.has(w.id), 'waiting');
+  for (let i = 0; i < 3; i++) { eng.tick(); await sleep(60); } assert.equal(w.state, 'waiting'); assert.equal(ui.filter(([k, d]) => k === 'finished' && d.sid === w.id).length, 1);
+  set(P._dir, { email: 'p@x', used: 1, duo: ['Plan at last'] }); await eng.refresh(P); delete eng.usage[P.id].limited; if (!eng.runs.has(w.id)) eng.tick(); await until(() => w.state === 'idle' && !eng.runs.has(w.id), 'after the wait');
+  assert.deepEqual(eng.list(w).filter(e => e.type === 'duo').map(e => e.at), ['plan', 'build'], texts(w).join('\n')); eng.config.autoSwitch = auto;
+  // a removed account leaves the team: only the builder works
+  set(D._dir, { email: 'd@x', used: 1 }); const g = await eng.create({ acc: D.id, duo: { on: true, plan: { acc: 'gone' }, check: { acc: 'gone' } } }); await eng.send(g.id, { text: 'Hi' }); await idle(g); assert.ok(!eng.list(g).some(e => e.type === 'duo') && texts(g).includes('text:Done by d@x'), texts(g).join('\n'));
+  // steps on one thread: a step without its own choice asks for the default, not for the choice of the step before
+  const X = { id: 'x', provider: 'codex', models: [{ id: 'std', isDefault: true, efforts: ['low', 'medium'], effort: 'medium' }, { id: 'big', efforts: ['high'] }] }, j = eng.job({ ...g, step: { at: 'build', round: 0 }, models: {}, efforts: {} }, X, ''); assert.deepEqual([j.model, j.effort], ['std', 'medium']);
+  eng.updateAccount(P.id, { enabled: false }); eng.updateAccount(D.id, { enabled: false });
+});
 test('a deleted chat does not come back through the import', async () => {
   const s = await eng.create({}); await eng.send(s.id, { text: 'Hello' }); await idle(s); const ids = Object.values(s.threads).map(x => x.id); assert.ok(ids.length);
   eng.remove(s.id); assert.ok(ids.every(id => eng.config.hidden.includes(id)), 'the transcripts of the deleted chat stay hidden');

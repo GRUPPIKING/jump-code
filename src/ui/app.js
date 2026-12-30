@@ -19,14 +19,54 @@ function Waiting({ s }) {
   return html`<div class="wait"><${Icon} n="clock" /><div class="grow"><b>All accounts are empty right now.</b><span>${S.config.autoResume ? t`It continues by itself ${when(s.waitUntil)}.` : t`Free again ${when(s.waitUntil)}.`}</span></div><button class="btn s" onClick=${() => set({ adding: true })}>Add account</button>${!S.config.autoResume && html`<button class="btn s" onClick=${() => run('resume', s.id)}>Continue</button>`}<button class="btn s" onClick=${() => run('interrupt', s.id)}>Don’t wait</button></div>`;
 }
 function Session({ s }) {
-  const o = S.open[s.id], todo = o?.events.find(e => e.type === 'todo'), busy = ['running', 'asking'].includes(s.state), ready = s.state === 'idle' && s.stop?.reason === 'done';
-  return html`<main class=${'sess' + (ready ? ' ready' : '')}><${Season} ai=${acc(s.acc)?.provider} target=".dock > :not(.perch)" /><${Transcript} sid=${s.id} key=${s.id} /><div class="dock"><${Perch} a=${acc(s.acc)} busy=${s.state === 'running'} />${o?.asks.map(a => html`<${Ask} key=${a.id} sid=${s.id} a=${a} />`)}${s.state === 'waiting' && html`<${Waiting} s=${s} />`}${todo?.items?.length > 0 && html`<${Todo} items=${todo.items} busy=${busy} />`}${s.queue?.length > 0 && html`<div class="queue">${s.queue.map(q => html`<span class="chip"><${Icon} n="clock" s=${13} /><span class="ell">${q.text}</span><button aria-label="Remove" onClick=${() => run('unqueue', s.id, q.qid)}><${Icon} n="x" s=${12} /></button></span>`)}</div>`}<${Composer} s=${s} /></div>${ready && S.done === s.id && html`<div class="fin" role="status"><b aria-label=${t('FINISHED')}>${[...t('FINISHED')].map((c, i) => html`<i aria-hidden="true" style=${`animation-delay:${i * 45}ms`}>${c}</i>`)}</b></div>`}</main>`;
+  const o = S.open[s.id], todo = o?.events.find(e => e.type === 'todo'), busy = ['running', 'asking'].includes(s.state), finish = s.state === 'idle' && S.finishes.get(s.id);
+  return html`<main class=${'sess' + (finish ? ' ready' : '')}>${finish && html`<${FinishScreen} sid=${s.id} key=${finish} />`}<${Season} ai=${acc(s.acc)?.provider} target=".dock > :not(.perch)" /><${Transcript} sid=${s.id} key=${s.id} /><div class="dock"><${Perch} a=${acc(s.acc)} busy=${s.state === 'running'} />${o?.asks.map(a => html`<${Ask} key=${a.id} sid=${s.id} a=${a} />`)}${s.state === 'waiting' && html`<${Waiting} s=${s} />`}${todo?.items?.length > 0 && html`<${Todo} items=${todo.items} busy=${busy} />`}${s.queue?.length > 0 && html`<div class="queue">${s.queue.map(q => html`<span class="chip"><${Icon} n="clock" s=${13} /><span class="ell">${q.text}</span><button aria-label="Remove" onClick=${() => run('unqueue', s.id, q.qid)}><${Icon} n="x" s=${12} /></button></span>`)}</div>`}<${Composer} s=${s} /></div></main>`;
 }
-// The big word after a finished task. It waits until the window is in front, and stays away when a queued message already runs.
-let doneTimer;
-function finished(sid) {
-  const show = () => { const s = S.sessions[sid]; if (S.view.id !== sid || s?.state !== 'idle' || s.stop?.reason !== 'done') return; clearTimeout(doneTimer); set({ done: sid }); doneTimer = setTimeout(() => set({ done: null }), 4400); };
-  setTimeout(() => document.hasFocus() ? show() : addEventListener('focus', show, { once: true }), 350);
+function clearFinish(sid) {
+  if (S.finishes.delete(sid)) set();
+}
+// Any click or key in the window brings the normal background back.
+function FinishScreen({ sid }) {
+  const [phase, setPhase] = useState('pending');
+  useEffect(() => {
+    let timer, arm;
+    const clear = () => clearFinish(sid);
+    function enter() {
+      if (!document.hasFocus() || document.hidden) return;
+      removeEventListener('focus', enter);
+      document.removeEventListener('visibilitychange', enter);
+      setPhase('large');
+      timer = setTimeout(() => setPhase('pattern'), 60000);
+      // The click that brings the window to the front must not remove the word before anyone has seen it.
+      arm = setTimeout(() => { addEventListener('pointerdown', clear, true); addEventListener('keydown', clear, true); }, 300);
+    }
+    addEventListener('focus', enter);
+    document.addEventListener('visibilitychange', enter);
+    enter();
+    return () => {
+      clearTimeout(timer);
+      clearTimeout(arm);
+      removeEventListener('pointerdown', clear, true);
+      removeEventListener('keydown', clear, true);
+      removeEventListener('focus', enter);
+      document.removeEventListener('visibilitychange', enter);
+    };
+  }, []);
+  if (phase === 'pending') return null;
+  if (phase === 'pattern') return html`<div class="fin-pattern" aria-hidden="true"></div>`;
+  return html`<div class="fin fin-in" aria-hidden="true"><b>${[...'FINISHED'].map((c, i) => html`<i style=${`animation-delay:${i * 45}ms`}>${c}</i>`)}</b></div>`;
+}
+function FinishBanner({ notice }) {
+  useEffect(() => {
+    const timer = setTimeout(() => { if (S.finishNotice === notice) set({ finishNotice: null }); }, 6000);
+    return () => clearTimeout(timer);
+  }, [notice]);
+  const open = () => {
+    const s = S.sessions[notice.sid];
+    if (s) { set({ tab: s.kind }); go({ page: 'session', id: s.id }); }
+    set({ finishNotice: null });
+  };
+  return html`<div class="finish-banner"><button class="finish-open" onClick=${open}><img src="icon.png" alt="" /><span role="status"><strong>FINISHED</strong><small class="ell">${notice.title}</small></span></button><button class="ib" aria-label="Close" onClick=${() => set({ finishNotice: null })}><${Icon} n="x" /></button></div>`;
 }
 class Guard extends Component {
   componentDidCatch(e) { console.error(e); this.setState({ e }); }
@@ -39,6 +79,7 @@ function App() {
   useEffect(() => { theme(acc(s ? s.acc : S.draft.acc)?.provider || 'none'); });
   return html`<div class=${'app' + (S.config.sidebar ? '' : ' slim') + (S.config.animations === false ? ' still' : '')}>${S.config.sidebar && html`<${Sidebar} />`}<div class="body"><${Header} s=${s} /><div class="main"><${Guard} k=${JSON.stringify(v)}>${s ? html`<${Session} s=${s} key=${s.id} />` : html`<${P} key=${v.page} />`}</${Guard}>${s && S.pane && html`<${Pane} s=${s} />`}</div></div>
     ${S.search && html`<${Search} />`}${S.adding && html`<${AddAccount} />`}${S.confirm && html`<${Dialog} title=${S.confirm.title} onClose=${() => set({ confirm: null })} foot=${html`<button class="btn" onClick=${() => set({ confirm: null })}>Cancel</button><button class="btn danger pri" autofocus onClick=${() => { const c = S.confirm; set({ confirm: null }); c.go(); }}>${S.confirm.yes}</button>`}><p>${S.confirm.text}</p></${Dialog}>`}
+    ${S.finishNotice && S.config.notify && html`<${FinishBanner} notice=${S.finishNotice} />`}
     <div class="toasts" role="status">${S.toasts.map(x => html`<div key=${x.id} class=${'toast t-' + x.level}><${Icon} n=${x.level === 'error' ? 'triangle-alert' : x.level === 'switch' ? 'refresh-cw' : 'check'} s=${16} /><span>${x.text}</span></div>`)}</div></div>`;
 }
 
@@ -46,15 +87,16 @@ function App() {
 const H = {
   accounts: d => set({ accounts: d }), plugins: d => { set({ plugins: d }); skills(); }, sessions: d => set({ sessions: Object.fromEntries(d.map(s => [s.id, s])) }), changed: id => { if (S.view.id === id) openSession(id); else delete S.open[id]; }, projects: d => set({ projects: d }), tasks: d => set({ tasks: d }),
   config: d => { document.documentElement.dataset.theme = d.theme; set({ config: d.config }); },
-  session: d => { S.sessions[d.id] = d; const o = S.open[d.id]; if (o && !['running', 'asking'].includes(d.state)) { o.live.clear(); o.status = null; o.asks = []; } if (S.view.id === d.id && d.unread && document.hasFocus()) { d.unread = false; run('update', d.id, { unread: false }); } set(); },
-  removed: id => { delete S.sessions[id]; delete S.open[id]; set(); },
+  session: d => { S.sessions[d.id] = d; if (d.state !== 'idle') { clearFinish(d.id); if (S.finishNotice?.sid === d.id) set({ finishNotice: null }); } const o = S.open[d.id]; if (o && !['running', 'asking'].includes(d.state)) { o.live.clear(); o.status = null; o.asks = []; } if (S.view.id === d.id && d.unread && document.hasFocus()) { d.unread = false; run('update', d.id, { unread: false }); } set(); },
+  removed: id => { clearFinish(id); if (S.finishNotice?.sid === id) set({ finishNotice: null }); delete S.sessions[id]; delete S.open[id]; set(); },
   event: ({ sid, ev }) => { const o = S.open[sid]; if (!o) return; const i = o.events.findIndex(e => e.id === ev.id); o.events = i < 0 ? [...o.events, ev] : o.events.map((e, n) => n === i ? ev : e); o.live.delete(ev.id); o.status = null; o.rev = (o.rev || 0) + 1; set(); },
   delta: d => { const o = S.open[d.sid]; if (!o) return; const l = o.live.get(d.id); o.live.set(d.id, { kind: d.kind, text: (l?.text || '') + d.text }); set(); },
   status: d => { const o = S.open[d.sid]; if (o) { o.status = d.text; set(); } },
   commands: d => { const o = S.open[d.sid]; if (o) { o.commands = d.commands; set(); } },
   ask: d => { const o = S.open[d.sid]; if (o && !o.asks.some(a => a.id === d.ask.id)) o.asks = [...o.asks, d.ask]; sound('ask'); set(); },
   answered: d => { const o = S.open[d.sid]; if (o) { o.asks = o.asks.filter(a => a.id !== d.id); set(); } },
-  finished: d => { if (d.state === 'idle') { sound('done'); finished(d.sid); } }, switched: d => { sound('switch'); toast(d.reason === 'auth' ? t`${d.from?.name || 'AI'} is signed out. ${d.to.name} takes over.` : t`${d.from?.name || 'AI'} is empty. ${d.to.name} takes over.`, 'switch'); },
+  finished: d => { if (d.state === 'idle') { sound('done'); S.finishes.set(d.sid, S.sessions[d.sid]?.stop?.ts || Date.now());
+    set({ finishNotice: S.config.notify && document.hasFocus() ? d : null }); } }, switched: d => { sound('switch'); toast(d.reason === 'auth' ? t`${d.from?.name || 'AI'} is signed out. ${d.to.name} takes over.` : t`${d.from?.name || 'AI'} is empty. ${d.to.name} takes over.`, 'switch'); },
   reset: celebrate, login: d => { S.login = { ...S.login, [d.id]: { ...S.login[d.id], ...d } }; set(); }, term: termData, toast: d => toast(d.text, d.level), goto: id => { const s = S.sessions[id]; if (s) set({ tab: s.kind }); go({ page: 'session', id }); },
 };
 window.jump.on((type, d) => H[type]?.(d));

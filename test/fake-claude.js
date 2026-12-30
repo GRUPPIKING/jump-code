@@ -20,6 +20,13 @@ rl.createInterface({ input: process.stdin }).on('line', l => {
   if (m.type !== 'user') return;
   const said = m.message.content.map(x => x.text || '').join('');
   fs.appendFileSync(path.join(dir, 'prompts.txt'), said + '\n=====\n');
+  if (/\[Duo mode\]/.test(said) && c.duo) { // scripted answers, one per step
+    const x = c.duo.shift() || 'nothing'; fs.writeFileSync(path.join(dir, 'fake.json'), JSON.stringify(c)); fs.appendFileSync(path.join(dir, 'args.txt'), process.argv.join(' ') + '\n');
+    if (x === 'limit') return out({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', resetsAt: reset, rateLimitType: 'five_hour' } });
+    if (x === 'hang') return text('working');
+    if (x.startsWith('build')) { const id = 'd' + Date.now(); out({ type: 'assistant', message: { model: 'fake', content: [{ type: 'tool_use', id, name: 'Write', input: { file_path: 'game.js', content: '1' } }] } }); out({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content: 'ok' }] } }); }
+    done(x); return out({ type: 'result', subtype: 'success', is_error: false, usage: { input_tokens: 5, output_tokens: 5 } });
+  }
   if (c.limitAfter === 'middle') {
     text('I create the file.'); done('I create the file.');
     out({ type: 'assistant', message: { model: 'fake', content: [{ type: 'tool_use', id: 't1', name: 'Write', input: { file_path: 'one.txt', content: '1' } }] } });

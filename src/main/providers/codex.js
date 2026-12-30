@@ -63,11 +63,11 @@ class Codex {
   }
   async tokenUsage() { return (await this.connect()).request('account/usage/read', {}); }
 
-  async run({ session, thread, cwd, input, attachments, model, effort, mode, system, skillRoots, pc, skill }, cb) {
+  async run({ session, thread, cwd, input, attachments, model, effort, mode, look, system, skillRoots, pc, skill }, cb) {
     const rpc = await this.connect(), [approvalPolicy, sandbox, reviewer] = APPROVAL[session.kind === 'chat' ? 'plan' : mode];
     const roots = JSON.stringify(skillRoots);
     if (roots !== this.roots) { this.roots = roots; await rpc.request('skills/extraRoots/set', { extraRoots: skillRoots }).catch(() => {}); }
-    const developerInstructions = system + (mode === 'plan' && session.kind !== 'chat' ? '\nYou are in plan mode: change nothing, only investigate, and present a clear plan at the end.' : '') + (session.kind === 'chat' ? '\nThis is a plain chat without a project folder. Do not work on files.' : '');
+    const developerInstructions = system + (mode === 'plan' && !look && session.kind !== 'chat' ? '\nYou are in plan mode: change nothing, only investigate, and present a clear plan at the end.' : '') + (session.kind === 'chat' ? '\nThis is a plain chat without a project folder. Do not work on files.' : '');
     const common = { cwd, approvalPolicy, sandbox, approvalsReviewer: reviewer || 'user', developerInstructions, ...(model ? { model } : {}), ...(pc ? { config: { 'mcp_servers.pc': pc } } : {}) };
     let id = thread.id;
     if (id && !this.loaded.has(id)) {

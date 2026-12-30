@@ -164,7 +164,7 @@ function wire() {
     if (type === 'reset' && away) notify(t`${d.account.name} is back to full!`, d.label.split(' · ').map(x => t(x)).join(' · '));
     if (type === 'switched') { if (away) notify(t('Account switched'), `${d.title}: ${d.from?.name || 'AI'} → ${d.to.name}`); }
     if (type === 'ask' && away) notify(t('Jump Code needs you'), `${d.title}: ${d.ask.title || t('Answer a question')}`, () => emit('goto', d.sid));
-    if (type === 'finished' && away) notify(d.title, d.state === 'waiting' ? t('All accounts are empty. It continues by itself.') : d.state === 'error' ? t('Something went wrong.') : t('Done'), () => emit('goto', d.sid));
+    if (type === 'finished' && away) notify(d.title, d.state === 'waiting' ? t('All accounts are empty. It continues by itself.') : d.state === 'error' ? t('Something went wrong.') : 'FINISHED', () => emit('goto', d.sid));
     if (type === 'session') {
       const busy = engine.runs.size > 0 || [...engine.sessions.values()].some(s => s.state === 'waiting');
       if (busy && blocker === null) blocker = powerSaveBlocker.start('prevent-app-suspension');

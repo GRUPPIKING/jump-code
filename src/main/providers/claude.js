@@ -72,7 +72,7 @@ class Claude {
     } finally { proc.kill(); }
   }
 
-  run({ session, thread, cwd, input, attachments, model, effort, ultra, mode, system, plugins, addDir, pc }, cb) {
+  run({ session, thread, cwd, input, attachments, model, effort, ultra, mode, look, system, plugins, addDir, pc }, cb) {
     const st = { cb, tools: new Map(), live: new Map(), tasks: this.tasks.get(session.id) || new Map(), done: null };
     this.tasks.set(session.id, st.tasks);
     const args = ['--include-partial-messages', '--permission-prompt-tool', 'stdio', '--allow-dangerously-skip-permissions', '--append-system-prompt', system];
@@ -80,6 +80,7 @@ class Claude {
     if (effort) args.push('--effort', effort);
     // Only for this process: the settings of the user stay as they are.
     if (ultra) args.push('--settings', JSON.stringify({ enableWorkflows: true, ultracode: true }));
+    if (look) args.push('--disallowedTools', 'Edit,Write,NotebookEdit,EnterPlanMode,ExitPlanMode');
     if (addDir) args.push('--add-dir', addDir);
     // A plain chat gets web search only: no files, commands, plugins, hooks or MCP servers.
     if (session.kind === 'chat') args.push('--safe-mode', '--strict-mcp-config', '--tools', 'WebSearch,WebFetch', '--allowedTools', 'WebSearch,WebFetch');
