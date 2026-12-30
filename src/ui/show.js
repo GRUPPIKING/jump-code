@@ -5,8 +5,10 @@ import { calm, sound } from './fx.js';
 // ChatGPT swallows the window in a black hole, Claude sets it on fire, Gemini splits it into twins, OpenCode turns it into code.
 // `k` is the chosen level from 0 to 1: low levels stay small and near the slider, the top level takes the whole window.
 const COMMON = `#version 300 es
-precision highp float; uniform sampler2D page, art; uniform vec2 res, at; uniform vec2 bot; uniform float t, k, dur, full, seed, light, lid; out vec4 o;
+precision highp float; uniform sampler2D page, art; uniform vec2 res, at; uniform vec2 bot; uniform float dpr, t, k, dur, full, seed, light, lid; out vec4 o;
 #define PI 3.14159265
+// gl_FragCoord counts device pixels, everything else counts CSS pixels from the top
+vec2 here(){ return vec2(gl_FragCoord.x / dpr, res.y - gl_FragCoord.y / dpr); }
 float h1(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 float noise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.-2.*f); return mix(mix(h1(i), h1(i+vec2(1,0)), f.x), mix(h1(i+vec2(0,1)), h1(i+vec2(1,1)), f.x), f.y); }
 float fbm(vec2 p){ float a = .5, s = 0.; for (int i = 0; i < 5; i++) { s += a * noise(p); p = p * 2.03 + 17.1; a *= .5; } return s; }
@@ -19,7 +21,7 @@ const SHOWS = {
   // Everything within reach falls in, faster the closer it is. Then the hole gets a face.
   codex: { ms: k => k < 1 ? 1100 + 700 * k : 5200, glsl: `
 void main(){
-  vec2 p = gl_FragCoord.xy; p.y = res.y - p.y; float m = min(res.x, res.y);
+  vec2 p = here(); float m = min(res.x, res.y);
   vec2 c = full > .5 ? mix(at, res * vec2(.5, .47), ease(seg(.1, 1.5))) : at; if (full > .5) c = mix(c, at, ease(seg(dur - 1.1, dur - .1)));
   float pull = full > .5 ? pow(seg(.15, 1.75), 2.6) * (1. - ease(seg(dur - 1.55, dur - .25))) : sin(PI * seg(0., dur)) * 1.;
   float reach = full > .5 ? length(res) * 1.25 : m * (.05 + .30 * k), hole = full > .5 ? m * .125 * ease(seg(.0, 1.5)) * (1. - ease(seg(dur - .95, dur - .15))) : m * (.012 + .05 * k) * pull;
@@ -52,7 +54,7 @@ void main(){
   // The page itself stays visible, so the bot below can cough. Bright parts of the interface are the fuel.
   claude: { live: true, ms: k => k < 1 ? 1500 + 1500 * k : 6200, glsl: `
 void main(){
-  vec2 p = gl_FragCoord.xy; p.y = res.y - p.y; float cell = full > .5 ? 4. : 3., m = min(res.x, res.y); vec2 b = (floor(p / cell) + .5) * cell;
+  vec2 p = here(); float cell = full > .5 ? 4. : 3., m = min(res.x, res.y); vec2 b = (floor(p / cell) + .5) * cell;
   float life = full > .5 ? ease(seg(0., .9)) * (1. - ease(seg(dur - 2.3, dur - .9))) : ease(seg(0., .25)) * (1. - ease(seg(dur * .45, dur * .95)));
   float spread = full > .5 ? smoothstep(0., 160., seg(0., 1.1) * length(res) * 1.25 - distance(b, at)) : exp(-pow(distance(b, at + vec2(0, -m * .02)) / (m * (.05 + .22 * k)), 2.));
   // tongues that rise from below
@@ -78,7 +80,7 @@ void main(){
   gemini: { ms: k => k < 1 ? 1100 + 700 * k : 5000, glsl: `
 vec3 sky(vec2 p){ float m = min(res.x, res.y); float n = fbm(p / m * 2.4 + vec2(t * .06, seed)), n2 = fbm(p / m * 4.7 - t * .05); return mix(vec3(.018, .022, .06), vec3(.10, .13, .34), n * n * 1.5) + vec3(.30, .16, .52) * pow(n2, 3.) * .85 + stars(p + vec2(t * 9., 0), vec3(.7, .8, 1.)); }
 void main(){
-  vec2 p = gl_FragCoord.xy; p.y = res.y - p.y; float m = min(res.x, res.y);
+  vec2 p = here(); float m = min(res.x, res.y);
   if (full < .5) { // small: a ripple of two colors around the slider
     float e = sin(PI * seg(0., dur)), r = distance(p, at), reach = m * (.10 + .34 * k), w = exp(-r * r / (reach * reach)) * e; float sh = w * (4. + 22. * k); vec2 u = rot(t * 5.) * vec2(sh, 0.);
     vec3 A = px(p + u), B = px(p - u); vec3 col = max(A * vec3(.45, .72, 1.35), B * vec3(1.15, .55, 1.25)); col = mix(px(p), col, clamp(w * 2.2, 0., 1.)); vec2 z = p - at; float st = exp(-abs(z.x) / (3. + 12. * k)) * exp(-abs(z.y) / (30. + 200. * k)) + exp(-abs(z.y) / (3. + 5. * k)) * exp(-abs(z.x) / (40. + 260. * k)); col += vec3(.55, .68, 1.) * st * e * e * .8 + stars(p, vec3(.7, .8, 1.)) * w * 1.5; float a = min(1., e * 6.); o = vec4(col * a, a); return; }
@@ -97,7 +99,7 @@ void main(){
   opencode: { ms: k => k < 1 ? 1100 + 700 * k : 5000, glsl: `
 float glyph(vec2 f, float v, vec2 id){ float n = clamp(floor(v * 15.99), 0., 15.); if (f.x < 0. || f.x > 1.) return 0.; return texture(art, vec2((n + clamp(f.x, .02, .98)) / 16., clamp(f.y, .02, .98))).r; }
 void main(){
-  vec2 p = gl_FragCoord.xy; p.y = res.y - p.y; float m = min(res.x, res.y); vec2 s = full > .5 ? vec2(9., 15.) : vec2(7., 12.), id = floor(p / s), f = fract(p / s), mid = (id + .5) * s; vec3 real = px(p); float rnd = h1(id + seed);
+  vec2 p = here(); float m = min(res.x, res.y); vec2 s = full > .5 ? vec2(9., 15.) : vec2(7., 12.), id = floor(p / s), f = fract(p / s), mid = (id + .5) * s; vec3 real = px(p); float rnd = h1(id + seed);
   float on = full > .5 ? smoothstep(0., 1., (seg(0., 1.) * length(res) * 1.2 - distance(mid, at)) / 190. - rnd * .5) : step(rnd * .55 + .12, exp(-pow(distance(mid, at) / (m * (.07 + .30 * k)), 2.)) * sin(PI * seg(0., dur)));
   float line = full > .5 ? (t - (dur - 1.55)) / 1.3 * (res.y + 60.) : -99., back = step(mid.y, line); // compiled from the top
   float L = dot(px(mid), vec3(.3, .59, .11)); L = light > .5 ? 1. - L : L; L = smoothstep(.07, .75, L); float col1 = h1(vec2(id.x, 3. + seed)), speed = 7. + col1 * 17., head = fract((id.y - t * speed) / 34. + col1 * 9.), rain = pow(1. - head, 7.) * -1. + pow(head, 9.);
@@ -137,8 +139,7 @@ export async function show(kind, k, x, y) {
   if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) { console.error('show ' + kind, gl.getShaderInfoLog(fs) || gl.getProgramInfoLog(pr)); current = null; return; } gl.useProgram(pr);
   const tex = (n, src, near) => { gl.activeTexture(gl.TEXTURE0 + n); gl.bindTexture(gl.TEXTURE_2D, gl.createTexture()); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src); for (const [a, b] of [[gl.TEXTURE_MIN_FILTER, near ? gl.NEAREST : gl.LINEAR], [gl.TEXTURE_MAG_FILTER, near ? gl.NEAREST : gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, a, b); };
   tex(0, shot); tex(1, art, kind === 'codex'); const u = n => gl.getUniformLocation(pr, n), dur = def.ms(k) / 1000, T = u('t'), LID = u('lid');
-  gl.uniform1i(u('page'), 0); gl.uniform1i(u('art'), 1); gl.uniform2f(u('res'), W, H); gl.uniform2f(u('at'), x, y); gl.uniform1f(u('k'), k); gl.uniform1f(u('full'), full ? 1 : 0); gl.uniform1f(u('dur'), dur); gl.uniform1f(u('seed'), Math.random() * 50); gl.uniform1f(u('light'), document.documentElement.dataset.theme === 'light' ? 1 : 0);
-  // gl_FragCoord counts device pixels, the shaders count CSS pixels
+  gl.uniform1i(u('page'), 0); gl.uniform1i(u('art'), 1); gl.uniform2f(u('res'), W, H); gl.uniform1f(u('dpr'), d); gl.uniform2f(u('at'), x, y); gl.uniform1f(u('k'), k); gl.uniform1f(u('full'), full ? 1 : 0); gl.uniform1f(u('dur'), dur); gl.uniform1f(u('seed'), Math.random() * 50); gl.uniform1f(u('light'), document.documentElement.dataset.theme === 'light' ? 1 : 0);
   gl.viewport(0, 0, cv.width, cv.height);
   document.getElementById('fx').append(cv); const app = document.getElementById('app'); if (!def.live && full) setTimeout(() => { if (!me.dead) app.style.opacity = 0; }, 130); if (full) sound('huge'); const smoke = { s: def.ms(k) / 1000 - 1, at: [-999, -999] }; if (full && kind === 'claude') dispatchEvent(new CustomEvent('smoke', { detail: smoke })); gl.uniform2f(u('bot'), ...smoke.at); // the bot stands in a gap of the fire
   const blink = at => { const q = me.t - at; return q < 0 || q > .24 ? 0 : Math.sin(q / .24 * Math.PI); }, t0 = performance.now();

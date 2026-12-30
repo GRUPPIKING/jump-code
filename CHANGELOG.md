@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.3.0
+
+New
+- The token statistics show what your Claude tokens would cost through the API, per day, month, all time and account
+- With and without Ponytail, side by side: what you used is counted, what it would have been without the plugin is estimated from its published benchmark
+- When a task is finished, the chat gets a touch of green behind the snow and a very big FINISHED
+
+## 1.2.1
+
+Fixed
+- The big animations were shifted when Windows scales the screen, for example to 125 or 150 percent
+
 ## 1.2.0
 
 New

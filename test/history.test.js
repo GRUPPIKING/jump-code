@@ -15,10 +15,17 @@ test('a Claude transcript becomes a chat', async () => {
   assert.deepEqual((await history.claudeChats(new Set(['abc']))).length, 0, 'known chats are skipped');
 });
 test('tokens: repeated lines count once, new lines are added, deleted chats keep their days', async () => {
-  const st = {}; await count(file, st); const d = day(T); assert.deepEqual(st.days[d], [5, 40, 100, 0]); assert.equal(await count(file, st), false);
+  const st = {}; await count(file, st); const d = day(T); assert.deepEqual(st.days[d], [5, 40, 100, 0, 0, 145, 0, 0, 0]); assert.equal(await count(file, st), false);
   fs.appendFileSync(file, say('m1', 'a3', [], U(5, 60, 100)) + say('m2', 'a4', [], U(1, 2, 3, 4)) + '{"type":"assistant","half'); await count(file, st); assert.deepEqual(st.days[d].slice(0, 2), [6, 62]);
   const tok = new Tokens(), acc = [{ id: 'c', provider: 'claude', dir: null, name: 'Claude', slot: 0 }, { id: 'g', provider: 'gemini', name: 'Gemini', slot: 1 }];
   await tok.scan(acc); tok.record('g', 50); fs.unlinkSync(file); await tok.scan(acc); const r = tok.report(acc); assert.deepEqual(r.map(x => [x.name, x.total]), [['Claude', 175], ['Gemini', 50]]);
+});
+test('prices and Ponytail: dollars per model, only answers after the hook count as with Ponytail', async () => {
+  const f = path.join(HOME, 'pt.jsonl'), ask = (id, model, usage) => J({ type: 'assistant', message: { id, model, usage } }), mode = content => J({ type: 'attachment', attachment: { type: 'hook_success', hookEvent: 'SessionStart', content } }), M = 1e6, near = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} ${b}`);
+  fs.writeFileSync(f, ask('a', 'claude-opus-5-6', { ...U(M, M, M, M), cache_creation: { ephemeral_1h_input_tokens: M / 2 } }) + mode('PONYTAIL MODE ACTIVE — level: full\n\n# Ponytail') + J({ type: 'user', message: { content: 'PONYTAIL MODE OFF' } }) + ask('b', 'claude-haiku-5-5', U(1000, 1000)) + ask('b', 'claude-haiku-5-5', U(1000, 2000)) + ask('c', 'unknown', U(7, 3)) + mode('PONYTAIL MODE OFF') + ask('d', 'claude-haiku-5-5-20261001', U(M, 0)));
+  const st = {}; await count(f, st); const x = st.days[day(T)]; near(x[4], 4 + 20 + .2 + 2.5 + 4 + .0011 + .5); assert.equal(x[5], 10); assert.deepEqual(x.slice(6, 8), [3000, 2000]); near(x[8], .0011);
+  const old = { offset: 1, days: { x: [1, 2, 3, 4] }, recent: {} }; await count(f, old); assert.deepEqual(old.days, st.days, 'older counts are read again');
+  const tok = new Tokens(); tok.data = { files: { gone: { acc: 'c', days: { '2026-01-01': [1, 2, 3, 4] } } }, own: {}, codex: {} }; const [r] = tok.report([{ id: 'c', provider: 'claude', name: 'Claude' }]); assert.equal(r.total, 10); assert.deepEqual(r.split['2026-01-01'].slice(4, 6), [0, 10]);
 });
 test('own skills can be saved and are found by their slash name', () => {
   assert.equal(skills.save({ name: 'My List', description: 'When "x"', body: 'Do it' }), 'my-skills:my-list'); const s = skills.list(); assert.deepEqual(s.map(x => [x.id, x.description]), [['my-skills:my-list', 'When "x"']]);

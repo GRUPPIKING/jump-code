@@ -19,8 +19,14 @@ function Waiting({ s }) {
   return html`<div class="wait"><${Icon} n="clock" /><div class="grow"><b>All accounts are empty right now.</b><span>${S.config.autoResume ? t`It continues by itself ${when(s.waitUntil)}.` : t`Free again ${when(s.waitUntil)}.`}</span></div><button class="btn s" onClick=${() => set({ adding: true })}>Add account</button>${!S.config.autoResume && html`<button class="btn s" onClick=${() => run('resume', s.id)}>Continue</button>`}<button class="btn s" onClick=${() => run('interrupt', s.id)}>Don’t wait</button></div>`;
 }
 function Session({ s }) {
-  const o = S.open[s.id], todo = o?.events.find(e => e.type === 'todo'), busy = ['running', 'asking'].includes(s.state);
-  return html`<main class="sess"><${Season} ai=${acc(s.acc)?.provider} target=".dock > :not(.perch)" /><${Transcript} sid=${s.id} key=${s.id} /><div class="dock"><${Perch} a=${acc(s.acc)} busy=${s.state === 'running'} />${o?.asks.map(a => html`<${Ask} key=${a.id} sid=${s.id} a=${a} />`)}${s.state === 'waiting' && html`<${Waiting} s=${s} />`}${todo?.items?.length > 0 && html`<${Todo} items=${todo.items} busy=${busy} />`}${s.queue?.length > 0 && html`<div class="queue">${s.queue.map(q => html`<span class="chip"><${Icon} n="clock" s=${13} /><span class="ell">${q.text}</span><button aria-label="Remove" onClick=${() => run('unqueue', s.id, q.qid)}><${Icon} n="x" s=${12} /></button></span>`)}</div>`}<${Composer} s=${s} /></div></main>`;
+  const o = S.open[s.id], todo = o?.events.find(e => e.type === 'todo'), busy = ['running', 'asking'].includes(s.state), ready = s.state === 'idle' && s.stop?.reason === 'done';
+  return html`<main class=${'sess' + (ready ? ' ready' : '')}><${Season} ai=${acc(s.acc)?.provider} target=".dock > :not(.perch)" /><${Transcript} sid=${s.id} key=${s.id} /><div class="dock"><${Perch} a=${acc(s.acc)} busy=${s.state === 'running'} />${o?.asks.map(a => html`<${Ask} key=${a.id} sid=${s.id} a=${a} />`)}${s.state === 'waiting' && html`<${Waiting} s=${s} />`}${todo?.items?.length > 0 && html`<${Todo} items=${todo.items} busy=${busy} />`}${s.queue?.length > 0 && html`<div class="queue">${s.queue.map(q => html`<span class="chip"><${Icon} n="clock" s=${13} /><span class="ell">${q.text}</span><button aria-label="Remove" onClick=${() => run('unqueue', s.id, q.qid)}><${Icon} n="x" s=${12} /></button></span>`)}</div>`}<${Composer} s=${s} /></div>${ready && S.done === s.id && html`<div class="fin" role="status"><b aria-label=${t('FINISHED')}>${[...t('FINISHED')].map((c, i) => html`<i aria-hidden="true" style=${`animation-delay:${i * 45}ms`}>${c}</i>`)}</b></div>`}</main>`;
+}
+// The big word after a finished task. It waits until the window is in front, and stays away when a queued message already runs.
+let doneTimer;
+function finished(sid) {
+  const show = () => { const s = S.sessions[sid]; if (S.view.id !== sid || s?.state !== 'idle' || s.stop?.reason !== 'done') return; clearTimeout(doneTimer); set({ done: sid }); doneTimer = setTimeout(() => set({ done: null }), 4400); };
+  setTimeout(() => document.hasFocus() ? show() : addEventListener('focus', show, { once: true }), 350);
 }
 class Guard extends Component {
   componentDidCatch(e) { console.error(e); this.setState({ e }); }
@@ -48,7 +54,7 @@ const H = {
   commands: d => { const o = S.open[d.sid]; if (o) { o.commands = d.commands; set(); } },
   ask: d => { const o = S.open[d.sid]; if (o && !o.asks.some(a => a.id === d.ask.id)) o.asks = [...o.asks, d.ask]; sound('ask'); set(); },
   answered: d => { const o = S.open[d.sid]; if (o) { o.asks = o.asks.filter(a => a.id !== d.id); set(); } },
-  finished: d => { if (d.state === 'idle') sound('done'); }, switched: d => { sound('switch'); toast(d.reason === 'auth' ? t`${d.from?.name || 'AI'} is signed out. ${d.to.name} takes over.` : t`${d.from?.name || 'AI'} is empty. ${d.to.name} takes over.`, 'switch'); },
+  finished: d => { if (d.state === 'idle') { sound('done'); finished(d.sid); } }, switched: d => { sound('switch'); toast(d.reason === 'auth' ? t`${d.from?.name || 'AI'} is signed out. ${d.to.name} takes over.` : t`${d.from?.name || 'AI'} is empty. ${d.to.name} takes over.`, 'switch'); },
   reset: celebrate, login: d => { S.login = { ...S.login, [d.id]: { ...S.login[d.id], ...d } }; set(); }, term: termData, toast: d => toast(d.text, d.level), goto: id => { const s = S.sessions[id]; if (s) set({ tab: s.kind }); go({ page: 'session', id }); },
 };
 window.jump.on((type, d) => H[type]?.(d));

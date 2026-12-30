@@ -30,6 +30,22 @@ function Heat({ days, onPick }) {
   return html`<div class="heat"><div class="heat-g">${cells.map((k, i) => html`<button key=${k} class=${'h' + level(days[k])} style=${`animation-delay:${i * 3}ms`} title=${`${fmt(date(k), { weekday: 'short', day: 'numeric', month: 'long' })}: ${fullN.format(days[k] || 0)}`} aria-label=${`${k}: ${days[k] || 0}`} onClick=${() => onPick(k)}></button>`)}</div><div class="heat-l"><span>${fmt(start, { month: 'short', year: 'numeric' })}</span><span class="grow"></span><span>Less</span>${[0, 1, 2, 3, 4, 5].map(l => html`<i class=${'h' + l}></i>`)}<span>More tokens</span></div></div>`;
 }
 
+// Published benchmark of Ponytail 5 (39 coding tasks, Claude Opus 5.5, 5 runs each, 95% intervals): share of the usage without it.
+// Only cost and written tokens were measured there. Nobody can measure what your own work would have cost, so this stays an estimate.
+const SHARE = { usd: [.74, .64, .84], out: [.55, .46, .65] };
+const usd = new Intl.NumberFormat(locale, { style: 'currency', currency: 'USD', currencyDisplay: 'narrowSymbol' });
+function Ponytail({ split }) {
+  const [, , , , all, unknown, tokens, out, cost] = split; if (!all && !unknown) return null;
+  const row = (name, real, [mid, low, high], f) => ({ name, real, without: real / mid, low: real / high, high: real / low, f }), rows = [row(t('API value'), cost, SHARE.usd, v => usd.format(v)), row(t('Written tokens'), out, SHARE.out, v => compact(Math.round(v)))];
+  return html`<div class="tok-c pt"><div class="pt-h"><b>${usd.format(all)}</b><span class="mute">is what these Claude tokens would cost through the API. Your subscription does not charge this.</span></div>
+    ${tokens ? html`<div class="pt-g">${rows.map(r => html`<section key=${r.name}><h4>${r.name}</h4>
+      <div class="pt-r on"><span>With Ponytail</span><i><u style=${`width:${r.real / r.without * 100}%`}></u></i><b>${r.f(r.real)}</b></div>
+      <div class="pt-r"><span>Without, estimated</span><i><u style="width:100%"></u></i><b title=${`${r.f(r.low)} – ${r.f(r.high)}`}>≈ ${r.f(r.without)}</b></div>
+      <p>${t`About ${r.f(r.without - r.real)} saved, likely between ${r.f(r.low - r.real)} and ${r.f(r.high - r.real)}`}</p></section>`)}</div>
+      <p class="mute note">${t`Ponytail was active for ${compact(tokens)} of these tokens. “With” is counted from your chats, “without” is an estimate from Ponytail’s published benchmark of 39 coding tasks. Your own work can differ.`}</p>` : html`<p class="mute note">Ponytail was not active in this period. With the plugin turned on, this shows the usage with and without it.</p>`}
+    ${unknown > 0 && html`<p class="mute note">${t`${compact(unknown)} tokens have no known price and are not included in the dollars.`}</p>`}</div>`;
+}
+
 export function TokenStats() {
   const [rows, setRows] = useState(S.tokens || null), [range, setRange] = useState('day'), [only, setOnly] = useState(null), [cur, setCur] = useState(key(new Date())), [table, setTable] = useState(false), [busy, setBusy] = useState(false);
   const load = async () => { setBusy(true); try { S.tokens = await call('tokens'); setRows(S.tokens); } catch (e) { toast(e.message, 'error'); } setBusy(false); };
@@ -44,7 +60,7 @@ export function TokenStats() {
   }, [rows, range, only, cur]);
   if (!rows) return html`<div class="tok load"><span class="spin"></span>Counting tokens in your chats …</div>`;
   const inRange = d => range === 'all' || (range === 'day' ? d === cur : d.startsWith(month)), total = range === 'all' ? use.reduce((a, r) => a + r.total, 0) : use.reduce((a, r) => a + sum(r, inRange), 0);
-  const split = use.filter(r => r.split).reduce((a, r) => { for (const [d, p] of Object.entries(r.split)) if (inRange(d)) p.forEach((v, i) => { a[i] += v; }); return a; }, [0, 0, 0, 0]), allDays = use.reduce((a, r) => { for (const [d, v] of Object.entries(r.days)) a[d] = (a[d] || 0) + v; return a; }, {});
+  const split = use.filter(r => r.split).reduce((a, r) => { for (const [d, p] of Object.entries(r.split)) if (inRange(d)) p.forEach((v, i) => { a[i] += v; }); return a; }, Array(9).fill(0)), allDays = use.reduce((a, r) => { for (const [d, v] of Object.entries(r.days)) a[d] = (a[d] || 0) + v; return a; }, {});
   const step = n => { const d = date(cur); range === 'day' ? d.setDate(d.getDate() + n) : d.setMonth(d.getMonth() + n, 1); if (d <= new Date()) setCur(key(d)); }, since = rows.filter(r => r.split).flatMap(r => Object.keys(r.days)).sort()[0];
   const title = range === 'all' ? t('All time') : range === 'day' ? (cur === today ? t('Today') : fmt(date(cur), { weekday: 'long', day: 'numeric', month: 'long' })) : fmt(date(month), { month: 'long', year: 'numeric' });
   return html`<section class="tok"><div class="tok-f"><div class="seg2" role="tablist">${[['day', t('Day')], ['month', t('Month')], ['all', t('All time')]].map(([id, l]) => html`<button role="tab" aria-selected=${range === id} class=${range === id ? 'on' : ''} onClick=${() => { setRange(id); if (id !== 'day') setTable(false); }}>${l}</button>`)}</div><div class="chips"><button class=${only ? '' : 'on'} onClick=${() => setOnly(null)}>All accounts</button>${rows.map(r => html`<button class=${only === r.id ? 'on' : ''} onClick=${() => setOnly(only === r.id ? null : r.id)}><i class=${'key s' + r.slot}></i>${r.name}</button>`)}</div><span class="grow"></span><button class="ib" title=${t('Refresh')} aria-label=${t('Refresh')} onClick=${load}><${Icon} n="refresh-cw" s=${15} c=${busy ? 'rot' : ''} /></button></div>
@@ -54,6 +70,7 @@ export function TokenStats() {
       <${Bars} key=${range + (only || '')} data=${m} rows=${rows} sel=${range === 'day' ? cur : null} every=${range === 'all' ? 1 : 5} onPick=${k => { if (k.length === 7) { setRange('month'); setCur(k + '-01'); } else if (k <= today) { setRange('day'); setCur(k); } }} />
       ${use.length > 1 && html`<div class="legend">${use.map(r => html`<span><i class=${'key s' + r.slot}></i>${r.name}</span>`)}</div>`}
       ${range === 'all' && html`<${Heat} days=${allDays} onPick=${k => { setRange('day'); setCur(k); }} />`}</div>
+    <${Ponytail} split=${split} />
     <table class="tok-t"><thead><tr><th>Account</th><th>Today</th><th>${fmt(new Date(), { month: 'long' })}</th><th>All time</th></tr></thead><tbody>${rows.map(r => html`<tr class=${only === r.id ? 'on' : ''} onClick=${() => setOnly(only === r.id ? null : r.id)}><td><${Logo} p=${r.provider} s=${16} /><i class=${'key s' + r.slot}></i>${r.name}</td><td title=${fullN.format(r.days[today] || 0)}>${compact(r.days[today] || 0)}</td><td>${compact(sum(r, d => d.startsWith(today.slice(0, 7))))}</td><td title=${fullN.format(r.total)}><b>${compact(r.total)}</b></td></tr>`)}</tbody>${rows.length > 1 && html`<tfoot><tr><td>Together</td><td>${compact(rows.reduce((a, r) => a + (r.days[today] || 0), 0))}</td><td>${compact(rows.reduce((a, r) => a + sum(r, d => d.startsWith(today.slice(0, 7))), 0))}</td><td><b>${compact(rows.reduce((a, r) => a + r.total, 0))}</b></td></tr></tfoot>`}</table>
     <button class="link" aria-expanded=${table} onClick=${() => setTable(!table)}>${table ? t('Hide the table of all days') : t('Show all days as a table')}</button>
     ${table && html`<div class="tok-all"><table class="tok-t"><thead><tr><th>Day</th>${use.map(r => html`<th>${r.name}</th>`)}<th>Together</th></tr></thead><tbody>${Object.keys(allDays).sort().reverse().map(d => html`<tr><td>${fmt(date(d), { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })}</td>${use.map(r => html`<td>${fullN.format(r.days[d] || 0)}</td>`)}<td><b>${fullN.format(allDays[d])}</b></td></tr>`)}</tbody></table></div>`}
