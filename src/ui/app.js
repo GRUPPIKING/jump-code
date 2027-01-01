@@ -2,21 +2,22 @@ import { S, set, mount, call, run, toast, go, back, forward, openSession, html, 
 import { theme, celebrate, sound, Head, Badge } from './fx.js';
 import { Transcript, Composer, Ask, Todo, Home, Perch } from './chat.js';
 import { Sidebar, Search } from './side.js';
-import { Pane, TABS, termData } from './pane.js';
+import { Pane, tabs, termData } from './pane.js';
 import { Settings, Plugins, Projects, Library, Tasks, Archive, AddAccount, Skills } from './pages.js';
 import { Season } from './season.js';
+import { Report } from './phone.js';
 
 function Header({ s }) {
   const [edit, setEdit] = useState(false), a = acc(s?.acc), c = s?.context, pct = c?.max ? Math.min(100, Math.round(c.used / c.max * 100)) : null;
   return html`<header class="head-bar">${!S.config.sidebar && html`<button class="ib" aria-label="Show sidebar" title="Sidebar (Ctrl+B)" onClick=${() => run('config', { sidebar: true })}><${Icon} n="panel-left" /></button>`}
     ${s ? html`${a && html`<${Badge} p=${a.provider} s=${16} />`}${edit ? html`<input class="inp ttl" value=${s.title} ref=${e => e && !e._f && (e._f = 1, e.focus(), e.select())} onBlur=${e => { setEdit(false); const v = e.target.value.trim(); if (v && v !== s.title) run('update', s.id, { title: v }); }} onKeyDown=${e => (e.key === 'Enter' || e.key === 'Escape') && e.target.blur()} />` : html`<button class="ttl" title="Rename" onClick=${() => setEdit(true)}>${s.title}</button>`}` : html`<span class="ttl mute">${{ home: S.tab === 'chat' ? t('New chat') : t('New session') }[S.view.page] || ''}</span>`}
     <i class="dragz"></i>
-    ${s && html`${pct !== null && html`<span class=${'ctx' + (pct > 80 ? ' hot' : '')} title=${t`Context: ${Math.round(c.used / 1000)}k of ${Math.round(c.max / 1000)}k tokens`}><i style=${`--v:${pct}`}></i>${pct}%</span>`}<span class="tabs">${TABS.map(([id, icon, l]) => html`<button class=${'ib' + (S.pane === id ? ' on' : '')} aria-pressed=${S.pane === id} aria-label=${l} title=${l} onClick=${() => set({ pane: S.pane === id ? null : id })}><${Icon} n=${icon} /></button>`)}</span>`}
+    ${s && html`${pct !== null && html`<span class=${'ctx' + (pct > 80 ? ' hot' : '')} title=${t`Context: ${Math.round(c.used / 1000)}k of ${Math.round(c.max / 1000)}k tokens`}><i style=${`--v:${pct}`}></i>${pct}%</span>`}<span class="tabs">${tabs().map(([id, icon, l]) => html`<button class=${'ib' + (S.pane === id ? ' on' : '')} aria-pressed=${S.pane === id} aria-label=${l} title=${l} onClick=${() => set({ pane: S.pane === id ? null : id })}><${Icon} n=${icon} /></button>`)}</span>`}
   </header>`;
 }
 function Waiting({ s }) {
   const [, tick] = useState(0); useEffect(() => { const i = setInterval(() => tick(x => x + 1), 20000); return () => clearInterval(i); }, []);
-  return html`<div class="wait"><${Icon} n="clock" /><div class="grow"><b>All accounts are empty right now.</b><span>${S.config.autoResume ? t`It continues by itself ${when(s.waitUntil)}.` : t`Free again ${when(s.waitUntil)}.`}</span></div><button class="btn s" onClick=${() => set({ adding: true })}>Add account</button>${!S.config.autoResume && html`<button class="btn s" onClick=${() => run('resume', s.id)}>Continue</button>`}<button class="btn s" onClick=${() => run('interrupt', s.id)}>Don’t wait</button></div>`;
+  return html`<div class="wait"><${Icon} n="clock" /><div class="grow"><b>All accounts are empty right now.</b><span>${S.config.autoResume ? t`It continues by itself ${when(s.waitUntil)}.` : t`Free again ${when(s.waitUntil)}.`}</span></div><button class="btn s pc" onClick=${() => set({ adding: true })}>Add account</button>${!S.config.autoResume && html`<button class="btn s" onClick=${() => run('resume', s.id)}>Continue</button>`}<button class="btn s" onClick=${() => run('interrupt', s.id)}>Don’t wait</button></div>`;
 }
 function Session({ s }) {
   const o = S.open[s.id], todo = o?.events.find(e => e.type === 'todo'), busy = ['running', 'asking'].includes(s.state), finish = s.state === 'idle' && S.finishes.get(s.id);
@@ -74,11 +75,13 @@ class Guard extends Component {
   render({ children }, { e }) { return e ? html`<main class="page"><div class="nothing"><p>${t`Something went wrong here: ${e.message}`}</p><button class="btn" onClick=${() => this.setState({ e: null })}>Try again</button></div></main>` : children; }
 }
 const PAGES = { skills: Skills, settings: Settings, plugins: Plugins, projects: Projects, library: Library, tasks: Tasks, archive: Archive, home: Home };
+/** Phone only: the PC does not answer, or it no longer knows this phone. */
+const Offline = () => html`<div class="offline" role="status"><${Icon} n="triangle-alert" s=${15} /><span>${S.offline === 'unknown' ? t('This PC does not know the phone any more. Please connect it again.') : t('No connection to your PC. Trying again …')}</span>${S.offline === 'unknown' && html`<button class="btn s" onClick=${() => run('forget')}>Connect again</button>`}</div>`;
 function App() {
   const v = S.view, s = v.page === 'session' ? S.sessions[v.id] : null, P = PAGES[v.page] || Home;
   useEffect(() => { theme(acc(s ? s.acc : S.draft.acc)?.provider || 'none'); });
-  return html`<div class=${'app' + (S.config.sidebar ? '' : ' slim') + (S.config.animations === false ? ' still' : '')}>${S.config.sidebar && html`<${Sidebar} />`}<div class="body"><${Header} s=${s} /><div class="main"><${Guard} k=${JSON.stringify(v)}>${s ? html`<${Session} s=${s} key=${s.id} />` : html`<${P} key=${v.page} />`}</${Guard}>${s && S.pane && html`<${Pane} s=${s} />`}</div></div>
-    ${S.search && html`<${Search} />`}${S.adding && html`<${AddAccount} />`}${S.confirm && html`<${Dialog} title=${S.confirm.title} onClose=${() => set({ confirm: null })} foot=${html`<button class="btn" onClick=${() => set({ confirm: null })}>Cancel</button><button class="btn danger pri" autofocus onClick=${() => { const c = S.confirm; set({ confirm: null }); c.go(); }}>${S.confirm.yes}</button>`}><p>${S.confirm.text}</p></${Dialog}>`}
+  return html`<div class=${'app' + (S.config.sidebar ? '' : ' slim') + (S.config.animations === false ? ' still' : '')}>${S.config.sidebar && html`<${Sidebar} />`}<div class="body"><${Header} s=${s} />${S.offline && html`<${Offline} />`}<div class="main"><${Guard} k=${JSON.stringify(v)}>${s ? html`<${Session} s=${s} key=${s.id} />` : html`<${P} key=${v.page} />`}</${Guard}>${s && S.pane && html`<${Pane} s=${s} />`}</div></div>
+    ${S.search && html`<${Search} />`}${S.adding && html`<${AddAccount} />`}${S.report && html`<${Report} />`}${S.confirm && html`<${Dialog} title=${S.confirm.title} onClose=${() => set({ confirm: null })} foot=${html`<button class="btn" onClick=${() => set({ confirm: null })}>Cancel</button><button class="btn danger pri" autofocus onClick=${() => { const c = S.confirm; set({ confirm: null }); c.go(); }}>${S.confirm.yes}</button>`}><p>${S.confirm.text}</p></${Dialog}>`}
     ${S.finishNotice && S.config.notify && html`<${FinishBanner} notice=${S.finishNotice} />`}
     <div class="toasts" role="status">${S.toasts.map(x => html`<div key=${x.id} class=${'toast t-' + x.level}><${Icon} n=${x.level === 'error' ? 'triangle-alert' : x.level === 'switch' ? 'refresh-cw' : 'check'} s=${16} /><span>${x.text}</span></div>`)}</div></div>`;
 }
@@ -97,7 +100,7 @@ const H = {
   answered: d => { const o = S.open[d.sid]; if (o) { o.asks = o.asks.filter(a => a.id !== d.id); set(); } },
   finished: d => { if (d.state === 'idle') { sound('done'); S.finishes.set(d.sid, S.sessions[d.sid]?.stop?.ts || Date.now());
     set({ finishNotice: S.config.notify && document.hasFocus() ? d : null }); } }, switched: d => { sound('switch'); toast(d.reason === 'auth' ? t`${d.from?.name || 'AI'} is signed out. ${d.to.name} takes over.` : t`${d.from?.name || 'AI'} is empty. ${d.to.name} takes over.`, 'switch'); },
-  reset: celebrate, login: d => { S.login = { ...S.login, [d.id]: { ...S.login[d.id], ...d } }; set(); }, term: termData, toast: d => toast(d.text, d.level), goto: id => { const s = S.sessions[id]; if (s) set({ tab: s.kind }); go({ page: 'session', id }); },
+  reset: celebrate, login: d => { S.login = { ...S.login, [d.id]: { ...S.login[d.id], ...d } }; set(); }, term: termData, phone: d => set({ phones: d }), link: d => set({ offline: d.online ? null : d.code || 'offline' }), toast: d => toast(d.text, d.level), goto: id => { const s = S.sessions[id]; if (s) set({ tab: s.kind }); go({ page: 'session', id }); },
 };
 window.jump.on((type, d) => H[type]?.(d));
 

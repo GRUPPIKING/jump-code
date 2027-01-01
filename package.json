@@ -1,7 +1,7 @@
 {
   "name": "jump-code",
   "productName": "Jump Code",
-  "version": "1.4.2",
+  "version": "1.5.0",
   "description": "One desktop app for all your AI coding accounts: Claude Code, Codex, Gemini CLI and OpenCode in a single chat, with automatic account switching.",
   "author": "Da_Jumpingerrr",
   "license": "MIT",
@@ -31,7 +31,8 @@
     "lucide-static": "^1.96.0",
     "marked": "^18.4.5",
     "playwright-core": "^1.66.1",
-    "preact": "^11.3.0"
+    "preact": "^11.3.0",
+    "qrcode-generator": "^2.0.4"
   },
   "dependencies": {
     "node-pty": "^1.1.0"

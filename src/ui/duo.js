@@ -34,7 +34,7 @@ export function DuoPicker({ s, onClose, anchor }) {
     <div class="duo-h duo-top"><${Icon} n="users" s=${18} /><span><b>Duo mode</b><small>Several AIs share one task. You choose who does what.</small></span><${Switch} on=${d.on} label=${t('Duo mode')} onChange=${on => save(on && !d.plan && !d.check ? { on, plan: { acc: other }, check: { acc: other } } : { on })} /></div>
     <div class=${'duo-b' + (d.on ? '' : ' off')} inert=${!d.on}>
       ${Step({ k: 'plan', icon: 'map', name: t('Plans'), text: t('Looks around and writes the plan') })}
-      <section class="duo-s"><div class="duo-h"><${Icon} n="wrench" s=${16} /><span><b>Builds</b><small>Does the work. Same choice as on the right</small></span></div>
+      <section class="duo-s"><div class="duo-h"><${Icon} n="wrench" s=${16} /><span><b>Builds</b><small>Does the work. Same choice as in the AI picker</small></span></div>
         <${Who} name=${t('Builds')} a=${me} c=${choice(s, me)} onAcc=${id => pickAi(s, id, {})} onModel=${model => pickAi(s, me.id, { model })} onEffort=${effort => pickAi(s, me.id, { effort })} /></section>
       ${Step({ k: 'check', icon: 'eye', name: t('Checks'), text: t('Looks for mistakes, which then get repaired') })}
     </div>

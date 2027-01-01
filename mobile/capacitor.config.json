@@ -1,0 +1,7 @@
+{
+  "appId": "at.jumpingerrr.jumpcode",
+  "appName": "Jump Code",
+  "webDir": "www",
+  "server": { "errorPath": "old.html" },
+  "android": { "webContentsDebuggingEnabled": false, "minWebViewVersion": 111 }
+}

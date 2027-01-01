@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="window">#faf9f5</color>
+    <color name="icon_back">#2b2b2b</color>
+    <color name="accent">#c06240</color>
+</resources>

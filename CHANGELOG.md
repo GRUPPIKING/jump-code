@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.5.0
+
+New
+- Use Jump Code from your phone: read along, answer questions, send pictures and start new tasks while the AIs keep working on your PC. Turn it on under Settings → Phone and scan the code with Jump Code Mobile. The Android app is on its way to Google Play, its source is in `mobile/`
+- The connection goes straight from the phone to your PC, in the same network or through your own VPN. It is encrypted, there is no server in between, and it is off until you turn it on. The PC has to be on
+
+Fixed
+- When a message cannot be sent, attached files stay where they are, and the next try no longer opens a second session
+- A scheduled task without a valid weekday could freeze the app
+- The library reads pictures only when they come into view
+
 ## 1.4.2
 
 New

@@ -3,6 +3,7 @@ import { Terminal } from './vendor/xterm.js';
 import { FitAddon } from './vendor/fit.js';
 
 export const TABS = [['changes', 'pencil', t('Changes')], ['files', 'folder', t('Files')], ['terminal', 'terminal', t('Terminal')], ['preview', 'globe', t('Preview')], ['protocol', 'scroll-text', t('Protocol')]];
+export const tabs = () => S.phone ? TABS.filter(([id]) => !['terminal', 'preview'].includes(id)) : TABS;
 
 function Changes({ s }) {
   const [g, setG] = useState(null), [open, setOpen] = useState({}), load = () => call('git', s.id).then(setG, () => setG({ repo: false, files: [] }));
@@ -27,7 +28,7 @@ function Files({ s }) {
   useEffect(() => { setSel(null); setF(null); }, [s.id]);
   useEffect(() => { if (sel) call('read', s.id, sel).then(setF, e => setF({ note: e.message })); }, [sel, s.updated]);
   const ext = base(sel || '').split('.').pop().toLowerCase();
-  return html`<div class="pn files"><div class="pn-h"><b class="ell" title=${s.cwd}>${sel ? base(sel) : s.folder ? base(s.folder) : 'Dateien'}</b><span class="grow"></span>${sel && ext === 'md' && html`<button class="btn s" onClick=${() => setRaw(!raw)}>${raw ? t('View') : t('Source text')}</button>`}${sel && html`<button class="btn s" onClick=${() => { setSel(null); setF(null); }}>Back</button>`}<button class="ib s" title="Show in Explorer" aria-label="Show in Explorer" onClick=${() => sel ? run('reveal', s.cwd + '\\' + sel.replace(/\//g, '\\')) : run('revealSession', s.id)}><${Icon} n="external-link" s=${14} /></button></div>
+  return html`<div class="pn files"><div class="pn-h"><b class="ell" title=${s.cwd}>${sel ? base(sel) : s.folder ? base(s.folder) : t('Files')}</b><span class="grow"></span>${sel && ext === 'md' && html`<button class="btn s" onClick=${() => setRaw(!raw)}>${raw ? t('View') : t('Source text')}</button>`}${sel && html`<button class="btn s" onClick=${() => { setSel(null); setF(null); }}>Back</button>`}<button class="ib s pc" title="Show in Explorer" aria-label="Show in Explorer" onClick=${() => sel ? run('reveal', s.cwd + '\\' + sel.replace(/\//g, '\\')) : run('revealSession', s.id)}><${Icon} n="external-link" s=${14} /></button></div>
     ${!sel ? html`<div class="tree"><${Dir} sid=${s.id} path="" pick=${setSel} sel=${sel} /></div>` : f && (f.image ? html`<div class="img"><img src=${f.image} alt=${sel} /></div>` : f.note ? html`<p class="empty">${f.note}</p>` : ext === 'md' && !raw ? html`<div class="md pad2" dangerouslySetInnerHTML=${{ __html: md(f.text) }}></div>` : html`<pre class="src"><code class="hljs" dangerouslySetInnerHTML=${{ __html: highlight(f.text.slice(0, 200000), LANG[ext] || ext) }}></code></pre>`)}</div>`;
 }
 
@@ -60,11 +61,11 @@ function Preview({ s }) {
 function Protocol({ s }) {
   const [text, setText] = useState(''), n = S.open[s.id]?.rev;
   useEffect(() => { const i = setTimeout(() => call('protocol', s.id).then(setText, () => {}), 150); return () => clearTimeout(i); }, [s.id, n, s.state]);
-  return html`<div class="pn"><div class="pn-h"><${Icon} n="scroll-text" s=${14} /><b>Protocol</b><span class="mute">handed over when switching</span><span class="grow"></span><button class="ib s" title="Copy" aria-label="Copy" onClick=${() => { run('copy', text); toast(t('Protocol copied')); }}><${Icon} n="copy" s=${14} /></button><button class="ib s" title="Show file" aria-label="Show file" onClick=${() => run('openProtocol', s.id)}><${Icon} n="external-link" s=${14} /></button></div><div class="md pad2 proto" dangerouslySetInnerHTML=${{ __html: md(text, true) }}></div></div>`;
+  return html`<div class="pn"><div class="pn-h"><${Icon} n="scroll-text" s=${14} /><b>Protocol</b><span class="mute">handed over when switching</span><span class="grow"></span><button class="ib s" title="Copy" aria-label="Copy" onClick=${() => { run('copy', text); toast(t('Protocol copied')); }}><${Icon} n="copy" s=${14} /></button><button class="ib s pc" title="Show file" aria-label="Show file" onClick=${() => run('openProtocol', s.id)}><${Icon} n="external-link" s=${14} /></button></div><div class="md pad2 proto" dangerouslySetInnerHTML=${{ __html: md(text, true) }}></div></div>`;
 }
 export function Pane({ s }) {
   const drag = e => { e.preventDefault(); const x = e.clientX, w = S.paneW || 510, m = v => { S.paneW = Math.max(300, Math.min(innerWidth - 640, w + x - v.clientX)); set(); }, u = () => { removeEventListener('pointermove', m); document.body.classList.remove('drag'); }; document.body.classList.add('drag'); addEventListener('pointermove', m); addEventListener('pointerup', u, { once: true }); };
   const View = { changes: Changes, files: Files, preview: Preview, protocol: Protocol }[S.pane];
-  return html`<aside class="pane" style=${`width:${S.paneW || 510}px`}><i class="grip" onPointerDown=${drag}></i><div class="pane-t" role="tablist">${TABS.map(([id, icon, label]) => html`<button role="tab" aria-selected=${S.pane === id} class=${S.pane === id ? 'on' : ''} title=${label} onClick=${() => set({ pane: id })}><${Icon} n=${icon} s=${15} /><span>${label}</span></button>`)}</div>
+  return html`<aside class="pane" style=${`width:${S.paneW || 510}px`}><i class="grip" onPointerDown=${drag}></i><div class="pane-t" role="tablist">${tabs().map(([id, icon, label]) => html`<button role="tab" aria-selected=${S.pane === id} class=${S.pane === id ? 'on' : ''} title=${label} onClick=${() => set({ pane: id })}><${Icon} n=${icon} s=${15} /><span>${label}</span></button>`)}</div>
     ${S.pane === 'terminal' ? html`<${Term} k=${s.id} key=${s.id} cwd=${s.cwd} />` : html`<${View} s=${s} />`}</aside>`;
 }

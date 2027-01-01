@@ -7,10 +7,10 @@ const TEST = !!process.env.JUMPCODE_HIDDEN; // automated tests: the window sits 
 if (TEST) app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
 if (!app.requestSingleInstanceLock()) app.exit();
 
-const { Engine } = require('./engine'), plugins = require('./plugins'), git = require('./git'), login = require('./login'), cli = require('./cli'), { t, setLanguage, current } = require('./i18n');
+const { Engine } = require('./engine'), { Phone } = require('./phone'), plugins = require('./plugins'), git = require('./git'), login = require('./login'), cli = require('./cli'), { t, setLanguage, current } = require('./i18n');
 const UI = path.join(__dirname, '..', 'ui'), ICON = path.join(UI, 'icon.ico');
 const COLORS = { dark: { color: '#181818', symbolColor: '#c9c7c2' }, light: { color: '#faf9f5', symbolColor: '#3d3d3a' } };
-let win, tray, engine, blocker = null, quitting = false;
+let win, tray, engine, phone, blocker = null, quitting = false;
 protocol.registerSchemesAsPrivileged([{ scheme: 'jump', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
 
 const emit = (type, data) => { if (win && !win.isDestroyed()) win.webContents.send('ui', type, data); };
@@ -42,10 +42,10 @@ function open() {
   win.on('resize', remember); win.on('move', remember);
   // While something runs or waits for a limit, Jump Code stays in the background. Otherwise closing quits the app.
   win.on('close', e => {
-    const busy = [...engine.sessions.values()].some(s => ['running', 'asking', 'waiting'].includes(s.state)) || engine.tasks.some(x => x.enabled);
+    const busy = [...engine.sessions.values()].some(s => ['running', 'asking', 'waiting'].includes(s.state)) || engine.tasks.some(x => x.enabled) || engine.config.phone;
     if (quitting || !busy) { quitting = true; return; }
     e.preventDefault(); win.hide(); makeTray();
-    notify(t('Jump Code keeps running'), t('Your sessions and scheduled tasks run in the background. Quit with the icon next to the clock.'));
+    notify(t('Jump Code keeps running'), engine.config.phone ? t('Your phone can still reach this PC. Quit with the icon next to the clock.') : t('Your sessions and scheduled tasks run in the background. Quit with the icon next to the clock.'));
   });
 }
 function makeTray() {
@@ -101,6 +101,7 @@ const api = {
     if ('theme' in p) win.setTitleBarOverlay({ ...COLORS[theme()], height: 40 });
     if ('autostart' in p) app.setLoginItemSettings({ openAtLogin: !!p.autostart });
     if ('language' in p) setLanguage(p.language);
+    if ('phone' in p) p.phone ? phone.start() : phone.stop();
     engine.save('config'); emit('config', { config: engine.config, theme: theme() });
   },
   // Sessions
@@ -120,6 +121,8 @@ const api = {
   tokens: () => engine.tokenReport(), importChats: () => { engine.config.imports = true; engine.save('config'); return engine.syncChats(); },
   // Projects and tasks
   saveProject: p => engine.saveProject(p), removeProject: id => engine.removeProject(id), saveTask: x => engine.saveTask(x), removeTask: id => engine.removeTask(id), runTask: id => engine.runTask(engine.tasks.find(x => x.id === id)),
+  // Jump Code Mobile
+  phone: () => phone.info(), phonePair: () => phone.pair(), phoneRemove: id => phone.remove(id),
   // Folders and files
   async pickFolder() {
     const r = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'], title: t('Choose a folder') }); if (r.canceled) return null;
@@ -194,6 +197,7 @@ app.whenReady().then(() => {
   });
   const seal = s => { if (!safeStorage.isEncryptionAvailable()) throw new Error(t('Windows encryption is not available.')); return safeStorage.encryptString(s).toString('base64'); };
   engine = new Engine({ seal, open: s => safeStorage.decryptString(Buffer.from(s, 'base64')) });
+  phone = new Phone({ engine, api, notify: d => emit('phone', d) }); if (engine.config.phone) phone.start();
   ipcMain.handle('api', async (e, method, args) => {
     if (e.senderFrame !== win?.webContents.mainFrame || !Object.hasOwn(api, method)) return { error: 'Not allowed' };
     try { return { value: await api[method](...(Array.isArray(args) ? args : [])) }; } catch (x) { return { error: x.message || String(x) }; }
@@ -204,4 +208,4 @@ app.whenReady().then(() => {
 });
 app.on('window-all-closed', () => app.quit());
 app.on('before-quit', () => { quitting = true; });
-app.on('will-quit', () => { globalShortcut.unregisterAll(); for (const x of terms.values()) try { x.kill(); } catch {} engine?.stop(); });
+app.on('will-quit', () => { globalShortcut.unregisterAll(); for (const x of terms.values()) try { x.kill(); } catch {} phone?.stop(); engine?.stop(); });

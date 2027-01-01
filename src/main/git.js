@@ -17,7 +17,7 @@ async function status(cwd) {
 async function diff(cwd, file, code) {
   const root = (await git(cwd, ['rev-parse', '--show-toplevel'])).trim();
   if (code === '??') {
-    const f = path.resolve(root, file); if (!f.startsWith(path.resolve(root))) return '';
+    const f = path.resolve(root, file); if (!f.startsWith(path.resolve(root) + path.sep)) return '';
     if (fs.statSync(f).size > 400000) return t('(file is too large to preview)');
     const text = fs.readFileSync(f, 'utf8'); return text.includes('\0') ? t('(binary file)') : text.split('\n').map(l => '+' + l).join('\n');
   }

@@ -29,6 +29,7 @@ Claude Code, Codex (ChatGPT), Gemini CLI and OpenCode share a single chat. Every
 - **Automatic switching.** When a limit is reached in the middle of a task, the next account in your order continues. When every account is empty, the session waits for the reset and then goes on by itself.
 - **Duo mode.** Several AIs share one task: one plans, one builds, one checks, and what the check finds gets repaired (at most twice). You choose account, model and effort for every step.
 - **A protocol for the next AI.** Every request, every step and the exact point where work stopped is written down as it happens and handed over. No model is needed for that, so it also works when the old account is already empty.
+- **On your phone.** Read along, answer questions and start new tasks from Android while the AIs work on your PC. The phone talks straight to your PC, encrypted and without a server in between. More [below](#jump-code-on-your-phone).
 - **All limits in one place**, with confetti when one resets: small for the 5-hour limit, huge for the weekly one.
 - **Tokens per day, month and all time**, for all accounts together or each one alone.
 - **Your old chats come along.** Chats from Claude Code, the Claude app and Codex appear in the sidebar by themselves. Continue any of them with any AI; the originals stay unchanged.
@@ -51,6 +52,17 @@ Claude Code, Codex (ChatGPT), Gemini CLI and OpenCode share a single chat. Every
 
 You need Windows 10 or 11. [Node.js](https://nodejs.org) is only needed when Jump Code has to install a missing program (Gemini CLI, for example), and [Git](https://git-scm.com) for diffs, worktrees and plugins from GitHub.
 
+## Jump Code on your phone
+
+![Jump Code Mobile: a chat, the choice of the AI and the usage limits](docs/phone.png)
+
+1. In Jump Code on your PC, open **Settings → Phone** and turn the connection on. If Windows asks about the firewall, allow private networks.
+2. Open Jump Code Mobile and scan the code on your PC.
+
+Phone and PC have to be in the same network, and the PC has to be on. On the road it works through a VPN such as [Tailscale](https://tailscale.com). The app has no push notifications yet, because they would need a server.
+
+The Android app is on its way to Google Play. Until then you can build it yourself, see below. It also has a demo that works without a PC. What happens with your data is in [PRIVACY.md](PRIVACY.md).
+
 ## Build it yourself
 
 ```
@@ -58,6 +70,14 @@ npm install
 npm start        # run from source
 npm test         # unit tests, use no quota
 npm run dist     # installer in dist/
+```
+
+The Android app is in `mobile/`. It uses the same interface as the desktop app inside [Capacitor](https://capacitorjs.com). You need JDK 21 and the Android SDK (platform 37), and the steps above have to be done first.
+
+```
+cd mobile
+npm install
+npm run android  # app/build/outputs/apk/debug/app-debug.apk
 ```
 
 ## How it works
@@ -87,8 +107,10 @@ Everything is stored in `%USERPROFILE%\.jumpcode`. There is no telemetry.
 | `src/main/providers/` | one adapter per interface |
 | `src/main/plugins.js`, `skills.js` | plugin import, catalog, skill library |
 | `src/main/history.js`, `tokens.js` | chats and token counts from other apps, read only |
+| `src/main/phone.js` | the encrypted connection for phones |
 | `src/pc/` | the MCP server for PC control |
 | `src/ui/` | interface (Preact and htm, no bundler) |
+| `mobile/` | the Android app: start page, connection, demo, Android project |
 | `src/skills/` | the starter skills |
 | `src/locales/` | translations, English is the source language |
 
@@ -104,4 +126,4 @@ Bugs, ideas and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) ex
 
 ## License
 
-[MIT](LICENSE). The app bundles [Preact](https://preactjs.com), [htm](https://github.com/developit/htm), [marked](https://marked.js.org), [DOMPurify](https://github.com/cure53/DOMPurify), [highlight.js](https://highlightjs.org), [xterm.js](https://xtermjs.org), [node-pty](https://github.com/microsoft/node-pty), [Lucide](https://lucide.dev) icons and the Source Serif 4 font (SIL Open Font License), each under its own license. The license texts are part of the app (`src/ui/vendor/licenses.txt`).
+[MIT](LICENSE). The app bundles [Preact](https://preactjs.com), [htm](https://github.com/developit/htm), [marked](https://marked.js.org), [DOMPurify](https://github.com/cure53/DOMPurify), [highlight.js](https://highlightjs.org), [xterm.js](https://xtermjs.org), [node-pty](https://github.com/microsoft/node-pty), [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator), [Lucide](https://lucide.dev) icons and the Source Serif 4 font (SIL Open Font License), each under its own license. The license texts are part of the app (`src/ui/vendor/licenses.txt`). The Android app also bundles [Capacitor](https://capacitorjs.com) and [jsQR](https://github.com/cozmo/jsQR).

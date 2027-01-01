@@ -6,7 +6,7 @@ const { PROVIDERS } = require('./cli'), { t, setLanguage } = require('./i18n');
 const { Claude } = require('./providers/claude'), { Codex } = require('./providers/codex'), { Acp } = require('./providers/acp');
 
 const POLL_MS = 5 * 60000, TICK_MS = Number(process.env.JUMPCODE_TICK) || 15000;
-const DEFAULTS = { language: 'en', name: '', theme: 'dark', confetti: true, animations: true, sound: true, notify: true, autoSwitch: true, autoResume: true, strategy: 'order', noteAt: 92, mode: 'ask', acc: null, pc: true, trusted: [], sidebar: true, season: 'auto', imports: true, hidden: [], duo: null };
+const DEFAULTS = { language: 'en', name: '', theme: 'dark', confetti: true, animations: true, sound: true, notify: true, autoSwitch: true, autoResume: true, strategy: 'order', noteAt: 92, mode: 'ask', acc: null, pc: true, trusted: [], sidebar: true, season: 'auto', imports: true, hidden: [], duo: null, phone: false };
 const LOOKING = ['read', 'search', 'web', 'ask', 'skill', 'plan'];
 const PUBLIC = a => { const { secretEnc, secret, count, ...r } = a; return { ...r, hasKey: !!secretEnc }; };
 
@@ -412,7 +412,7 @@ class Engine extends EventEmitter {
     if (t.every === 'once') { const o = Date.parse(`${t.date}T${t.time}`); return o > now ? o : null; }
     d.setHours(h, m, 0, 0); if (+d <= now) d.setDate(d.getDate() + 1);
     if (t.every === 'weekdays') while ([0, 6].includes(d.getDay())) d.setDate(d.getDate() + 1);
-    if (t.every === 'weekly') while (d.getDay() !== Number(t.day)) d.setDate(d.getDate() + 1);
+    if (t.every === 'weekly') for (let i = 0; i < 6 && d.getDay() !== Number(t.day); i++) d.setDate(d.getDate() + 1);
     return +d;
   }
   saveTask(t) {

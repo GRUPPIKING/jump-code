@@ -20,13 +20,17 @@ let toastId = 0;
 export function toast(text, level = 'ok') { const n = { id: ++toastId, text, level }; set({ toasts: [...S.toasts, n].slice(-4) }); setTimeout(() => set({ toasts: S.toasts.filter(x => x !== n) }), level === 'error' ? 9000 : 4500); }
 
 // ---------- Navigation ----------
+/** S.phone is only set in the app for phones (mobile/). There the sidebar is a drawer that closes after a choice. */
 export function go(view, replace) {
+  if (S.phone && S.config.sidebar && !S.phone.wide.matches) run('config', { sidebar: false });
   if (JSON.stringify(view) === JSON.stringify(S.view)) return;
   if (!replace) S.history.push(S.view); S.future = [];
-  set({ view, menu: null }); if (view.page === 'session') openSession(view.id);
+  show(view);
 }
-export const back = () => { if (S.history.length) { S.future.push(S.view); const view = S.history.pop(); set({ view }); if (view.page === 'session') openSession(view.id); } };
-export const forward = () => { if (S.future.length) { S.history.push(S.view); const view = S.future.pop(); set({ view }); if (view.page === 'session') openSession(view.id); } };
+// The pane covers the whole screen of a phone, so it closes.
+const show = view => { set({ view, menu: null, ...(S.phone && { pane: null }) }); if (view.page === 'session') openSession(view.id); };
+export const back = () => { if (S.history.length) { S.future.push(S.view); show(S.history.pop()); } };
+export const forward = () => { if (S.future.length) { S.history.push(S.view); show(S.future.pop()); } };
 export async function openSession(id) {
   try {
     const o = await call('open', id);
@@ -107,7 +111,7 @@ export function Pop({ onClose, cls = '', children, label }) {
     const r = ref.current.getBoundingClientRect(); // keep it inside the window
     if (r.right > innerWidth - 8) ref.current.style.translate = `${innerWidth - 8 - r.right}px 0`; else if (r.left < 8) ref.current.style.translate = `${8 - r.left}px 0`;
     ref.current.style.maxHeight = Math.min(cls.includes('usage') ? 820 : 560, cls.includes('up') ? r.bottom - 48 : innerHeight - r.top - 10) + 'px';
-    ref.current.querySelector('[autofocus],input')?.focus();
+    if (!S.phone) ref.current.querySelector('[autofocus],input')?.focus(); // on a phone this would open the keyboard
     return () => { document.removeEventListener('pointerdown', down, true); document.removeEventListener('keydown', key, true); };
   }, []);
   return html`<div ref=${ref} class=${'pop ' + cls} role="dialog" aria-label=${label}>${children}</div>`;

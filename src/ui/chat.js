@@ -57,7 +57,7 @@ class Row extends Component {
     if (e.type === 'duo') return html`<${DuoStep} e=${e} />`;
     if (e.type === 'notice') return html`<div class=${'notice ' + (e.level || '')}><${Icon} n=${e.level === 'error' ? 'triangle-alert' : e.level === 'note' ? 'scroll-text' : 'info'} s=${15} /><div>${e.level === 'note' && html`<b>Handover note for the next AI</b>`}<div style="white-space:pre-wrap">${e.text}</div></div></div>`;
     if (e.type === 'stop') return e.reason === 'limit' || e.reason === 'auth' ? null : html`<div class=${'notice ' + (e.reason === 'error' ? 'error' : '')}><${Icon} n=${e.reason === 'error' ? 'triangle-alert' : 'square'} s=${15} /><div style="white-space:pre-wrap">${e.reason === 'error' ? e.detail || t('Something went wrong.') : t('Stopped.')}</div>${last && html`<button class="btn s" onClick=${() => run('resume', sid)}>Continue</button>`}</div>`;
-    if (e.type === 'turn') return html`<div class="turn-ev"><span>${dur(e.ms)}</span></div>`;
+    if (e.type === 'turn') return html`<div class="turn-ev"><span>${dur(e.ms)}</span>${S.phone && html`<button class="ib s" aria-label="Report this answer" onClick=${() => { const l = S.open[sid].events; set({ report: { text: l.slice(0, l.indexOf(e)).findLast(x => x.type === 'text')?.text || '' } }); }}><${Icon} n="flag" s=${13} /></button>`}</div>`;
     return null;
   }
 }
@@ -137,7 +137,7 @@ export function AiPicker({ s, onClose, anchor }) {
   const std = a?.models?.find(m => m.id === 'default'), all = (a?.models || []).filter(m => m.id === c.id || !std || m === std || niceModel(m) !== niceModel(std)), list = all.filter(m => q ? (m.name + m.id).toLowerCase().includes(q.toLowerCase()) : more || !m.more || m.id === c.id).slice(0, 80);
   return html`<${Pop} onClose=${onClose} cls=${'ai-pop ' + anchor} label="Choose an AI">
     <div class="ai-l" role="listbox" aria-label="Accounts">${S.accounts.filter(x => x.enabled !== false).map(x => { const w = x.usage?.windows?.filter(y => !y.scope) || [], worst = Math.max(0, ...w.map(y => y.used)); return html`<button role="option" aria-selected=${x.id === cur?.id} class=${'ai-r ai-' + x.provider + (x.id === show ? ' see' : '') + (x.id === cur?.id ? ' on' : '')} onMouseEnter=${() => setShow(x.id)} onFocus=${() => setShow(x.id)} onClick=${e => apply(x.id, {}, e)}><${Logo} p=${x.provider} s=${20} /><span class="ai-n"><b>${x.name}</b><small>${x.loggedIn === false ? t('signed out') : x.limitedUntil ? t`empty, free ${when(x.limitedUntil)}` : [plan(x), x.email].filter(Boolean).join(' · ') || AI[x.provider]}</small>${w.length ? html`<${Bar} v=${worst} p=${x.provider} />` : null}</span>${x.id === cur?.id && html`<${Icon} n="check" s=${15} />`}</button>`; })}
-      <button class="ai-add" onClick=${() => { onClose(); set({ adding: true }); }}><${Icon} n="plus" s=${15} />Add account</button></div>
+      <button class="ai-add pc" onClick=${() => { onClose(); set({ adding: true }); }}><${Icon} n="plus" s=${15} />Add account</button></div>
     ${a && html`<div class="ai-m">${all.length > 14 && html`<input class="inp" placeholder="Search models" value=${q} onInput=${e => setQ(e.target.value)} />`}<div class="ai-ms" role="listbox" aria-label="Models">${list.map(m => html`<button role="option" aria-selected=${m.id === c.id} class=${'mod' + (m.id === c.id ? ' on' : '')} onClick=${e => apply(a.id, { model: m.id }, e)}><span><b>${niceModel(m)}</b><small>${m.id === 'default' ? t('Recommended') : m.desc}</small></span>${m.id === c.id && html`<${Icon} n="check" s=${15} />`}</button>`)}${!list.length && html`<p class="mute pad">${all.length ? t('No matches') : t('Models load as soon as the account can be reached.')}</p>`}${!q && !more && all.some(m => m.more && m.id !== c.id) && html`<button class="link pad" onClick=${() => setMore(true)}>More models</button>`}</div>
       ${c.model?.efforts?.length > 0 && html`<div class="eff"><${Effort} key=${a.id} a=${a} levels=${c.model.efforts} value=${c.effort || c.model.effort || 'high'} onPick=${x => apply(a.id, { effort: x })} ultra=${canUltra(s, a, c) && (s || S.draft).ultra} onUltra=${canUltra(s, a, c) && (on => apply(a.id, { ultra: on }))} /></div>`}</div>`}
   </${Pop}>`;
@@ -148,7 +148,7 @@ const LOCAL = [{ name: 'account', desc: t('Switch AI or account') }, { name: 'li
 /** Everything that can follow a slash: app commands, commands of the AI, and every skill of every plugin. */
 function slashList(q, a, native) {
   const lib = (S.skills || []).filter(x => !x.for || x.for === a?.provider), have = new Set(lib.flatMap(x => [x.id, x.skill])), rank = x => (x.name.toLowerCase().startsWith(q) || x.short?.toLowerCase().startsWith(q) ? 0 : x.name.toLowerCase().includes(q) ? 1 : 2);
-  const all = [...LOCAL.map(x => ({ ...x, local: true, group: t('Jump Code') })), ...native.filter(x => !have.has(x.name) && !have.has(x.name.split(':').pop())).map(x => ({ ...x, group: a?.name || 'AI' })), ...lib.map(x => ({ name: x.id, short: x.skill, desc: x.description, group: x.plugin, skill: true }))];
+  const all = [...LOCAL.filter(x => !S.phone || x.name !== 'terminal').map(x => ({ ...x, local: true, group: t('Jump Code') })), ...native.filter(x => !have.has(x.name) && !have.has(x.name.split(':').pop())).map(x => ({ ...x, group: a?.name || 'AI' })), ...lib.map(x => ({ name: x.id, short: x.skill, desc: x.description, group: x.plugin, skill: true }))];
   const order = [...new Set(['Jump Code', a?.name, 'my-skills', 'jump-skills', ...all.map(x => x.group).sort((x, y) => x.localeCompare(y))])];
   const hit = all.filter(x => !q || (x.name + ' ' + (x.desc || '')).toLowerCase().includes(q));
   return q ? hit.sort((x, y) => rank(x) - rank(y)).slice(0, 80) : hit.sort((x, y) => order.indexOf(x.group) - order.indexOf(y.group));
@@ -157,7 +157,7 @@ export function Composer({ s }) {
   const key = s?.id || 'new', d = S.texts ||= {}, [text, setT] = useState(d[key] || ''), [files, setFiles] = useState([]), [menu, setMenu] = useState(null), [sug, setSug] = useState(null), [drag, setDrag] = useState(false), ta = useRef(), names = useRef(null);
   const setText = v => { d[key] = v; setT(v); };
   const a = acc(s ? s.acc : S.draft.acc), c = choice(s, a), mode = MODES.find(m => m.id === (s ? s.mode : S.draft.mode)) || MODES[0], busy = s && ['running', 'asking'].includes(s.state), o = s && S.open[s.id], chat = s ? s.kind === 'chat' : S.tab === 'chat';
-  useEffect(() => { setT(d[key] || ''); setFiles([]); setSug(null); names.current = null; ta.current?.focus(); }, [key]);
+  useEffect(() => { setT(d[key] || ''); setFiles(S.unsent?.[key] || []); delete S.unsent?.[key]; setSug(null); names.current = null; if (!S.phone) ta.current?.focus(); }, [key]);
   useEffect(() => { const el = ta.current; el.style.height = 'auto'; el.style.height = Math.min(el.scrollHeight, innerHeight * .4) + 'px'; }, [text]);
   useEffect(() => { const f = e => { setText((d[key] ? d[key] + '\n' : '') + e.detail); ta.current?.focus(); }; addEventListener('jump-insert', f); return () => removeEventListener('jump-insert', f); }, [key]);
   const setMode = id => { s ? run('update', s.id, { mode: id }) : set({ draft: { ...S.draft, mode: id } }); };
@@ -170,7 +170,7 @@ export function Composer({ s }) {
     setSug(null);
   }
   function local(n) {
-    if (n === 'account') setMenu('ai'); else if (n === 'duo') setMenu(chat ? null : 'duo'); else if (n === 'limits') set({ usageOpen: true }); else if (n === 'protocol') s && set({ pane: 'protocol' }); else if (n === 'terminal') s && set({ pane: 'terminal' }); else if (n === 'plan') setMode(mode.id === 'plan' ? 'ask' : 'plan'); else if (n === 'new') go({ page: 'home' }); else return false;
+    if (n === 'account') setMenu('ai'); else if (n === 'duo') setMenu(chat ? null : 'duo'); else if (n === 'limits') S.phone ? go({ page: 'settings', tab: 'usage' }) : set({ usageOpen: true }); else if (n === 'protocol') s && set({ pane: 'protocol' }); else if (n === 'terminal') s && set({ pane: 'terminal' }); else if (n === 'plan') setMode(mode.id === 'plan' ? 'ask' : 'plan'); else if (n === 'new') go({ page: 'home' }); else return false;
     return true;
   }
   function choose(x) {
@@ -181,13 +181,16 @@ export function Composer({ s }) {
   async function submit() {
     const v = text.trim(); if (!v && !files.length) return;
     if (/^\/\w+$/.test(v) && LOCAL.some(l => l.name === v.slice(1))) { setText(''); return local(v.slice(1)); }
-    if (!S.accounts.some(x => x.enabled !== false && x.loggedIn !== false)) { set({ adding: true }); return toast(t('Connect an account first.'), 'error'); }
+    if (!S.accounts.some(x => x.enabled !== false && x.loggedIn !== false)) { if (!S.phone) set({ adding: true }); return toast(t('Connect an account first.'), 'error'); }
     const msg = { text: v || t('Take a look at the attachment.'), attachments: files };
+    let id = s?.id;
     try {
-      let id = s?.id;
       if (!s) { const x = S.draft; const n = await call('create', { kind: S.tab, cwd: chat ? null : x.cwd, worktree: !chat && x.worktree, project: x.project, acc: x.acc, model: x.models?.[x.acc], effort: x.efforts?.[x.acc], ultra: x.ultra, duo: x.duo, mode: x.mode }); id = n.id; S.sessions[id] = n; }
       setText(''); setFiles([]); await call('send', id, msg); if (!s) go({ page: 'session', id });
-    } catch (e) { setText(v); toast(e.message, 'error'); }
+    } catch (e) {
+      toast(e.message, 'error'); if (s || !id) { setText(v); return setFiles(files); }
+      d[id] = v; (S.unsent ||= {})[id] = files; go({ page: 'session', id }); // the session exists already, so the next try must not make another one
+    }
   }
   function onKey(e) {
     if (sug) {
@@ -195,7 +198,7 @@ export function Composer({ s }) {
       if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); return choose(sug.list[sug.i]); }
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); return setSug(null); }
     }
-    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); }
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !S.phone) { e.preventDefault(); submit(); }
     else if (e.key === 'Tab' && e.shiftKey) { e.preventDefault(); setMode(MODES[(MODES.indexOf(mode) + 1) % 4].id); }
   }
   async function take(list) { for (const f of list) { try { const p = window.jump.pathOf(f); const x = p ? await call('attach', p) : await call('paste', await f.arrayBuffer(), f.type || 'image/png'); setFiles(v => [...v, x]); } catch (e) { toast(e.message, 'error'); } } }
@@ -208,7 +211,7 @@ export function Composer({ s }) {
       <div class="comp-b"><button class="ib" aria-label="Attach files" title="Attach files" onClick=${async () => { const f = await run('pickFiles'); if (f) setFiles(v => [...v, ...f]); }}><${Icon} n="plus" s=${18} /></button>
         ${!chat && html`<span class="rel"><button class=${'mode m-' + mode.id} data-pop onClick=${() => setMenu(menu === 'mode' ? null : 'mode')} title="Shift+Tab switches"><${Icon} n=${mode.icon} s=${14} />${mode.name}</button>${menu === 'mode' && html`<${Pop} onClose=${() => setMenu(null)} cls="up" label="Permissions">${MODES.map(m => html`<button class=${'row' + (m === mode ? ' on' : '')} onClick=${() => { setMode(m.id); setMenu(null); }}><${Icon} n=${m.icon} /><span><b>${m.name}</b><small>${m.desc}</small></span>${m === mode && html`<${Icon} n="check" s=${15} />`}</button>`)}</${Pop}>`}</span>`}
         <span class="grow"></span>
-        <button class="ib" aria-label="Dictate" title="Dictate (Windows voice typing)" onClick=${() => { ta.current.focus(); run('dictate'); }}><${Icon} n="mic" s=${17} /></button>
+        <button class="ib pc" aria-label="Dictate" title="Dictate (Windows voice typing)" onClick=${() => { ta.current.focus(); run('dictate'); }}><${Icon} n="mic" s=${17} /></button>
         ${busy && !text.trim() ? html`<button class="send stop" aria-label="Stop" title="Stop (Esc)" onClick=${() => run('interrupt', s.id)}><${Icon} n="square" s=${14} /></button>` : html`<button class="send" aria-label="Send" disabled=${!text.trim() && !files.length} onClick=${submit}><${Icon} n="arrow-up" s=${18} /></button>`}</div>
     </div>
     <div class="under">${s ? html`<span class="mute ell" title=${s.cwd}>${s.kind === 'chat' ? 'Chat' : s.folder ? html`<${Icon} n=${s.branch ? 'git-branch' : 'folder'} s=${14} />${base(s.folder)}${s.branch ? ' · ' + s.branch : ''}` : t('No folder')}</span>` : chat ? html`<span class="mute">Chat that changes nothing on your PC</span>` : html`<${FolderPick} menu=${menu} setMenu=${setMenu} />`}
@@ -221,7 +224,7 @@ function FolderPick({ menu, setMenu }) {
   const d = S.draft, recent = [...new Set(Object.values(S.sessions).sort((a, b) => b.updated - a.updated).map(s => s.folder).filter(Boolean))].slice(0, 7), pick = cwd => { set({ draft: { ...d, cwd, project: null, ...(cwd ? {} : { worktree: false }) } }); setMenu(null); };
   const proj = S.projects.find(p => p.id === d.project);
   return html`<span class="rel"><button class="pick" data-pop onClick=${() => setMenu(menu === 'dir' ? null : 'dir')}><${Icon} n=${d.cwd ? 'folder' : 'square-pen'} s=${14} />${proj ? proj.name : d.cwd ? base(d.cwd) : t('Start from scratch')}<${Icon} n="chevron-down" s=${13} /></button>
-    ${menu === 'dir' && html`<${Pop} onClose=${() => setMenu(null)} cls="dn" label="Folder"><button class="row" onClick=${() => pick(null)}><${Icon} n="square-pen" /><span><b>Start from scratch</b><small>An empty folder just for this session</small></span>${!d.cwd && html`<${Icon} n="check" s=${15} />`}</button>${recent.length > 0 && html`<div class="sep"></div>`}${recent.map(f => html`<button class="row" title=${f} onClick=${async () => { const ok = await run('trust', f); if (ok) pick(ok); }}><${Icon} n="folder" /><span><b>${base(f)}</b><small class="ell">${f}</small></span>${d.cwd === f && html`<${Icon} n="check" s=${15} />`}</button>`)}<div class="sep"></div><button class="row" onClick=${async () => { setMenu(null); const f = await run('pickFolder'); if (f) pick(f); }}><${Icon} n="folder-open" /><span><b>Open folder</b></span></button></${Pop}>`}</span>
+    ${menu === 'dir' && html`<${Pop} onClose=${() => setMenu(null)} cls="dn" label="Folder"><button class="row" onClick=${() => pick(null)}><${Icon} n="square-pen" /><span><b>Start from scratch</b><small>An empty folder just for this session</small></span>${!d.cwd && html`<${Icon} n="check" s=${15} />`}</button>${recent.length > 0 && html`<div class="sep"></div>`}${recent.map(f => html`<button class="row" title=${f} onClick=${async () => { const ok = await run('trust', f); if (ok) pick(ok); }}><${Icon} n="folder" /><span><b>${base(f)}</b><small class="ell">${f}</small></span>${d.cwd === f && html`<${Icon} n="check" s=${15} />`}</button>`)}<div class="sep pc"></div><button class="row pc" onClick=${async () => { setMenu(null); const f = await run('pickFolder'); if (f) pick(f); }}><${Icon} n="folder-open" /><span><b>Open folder</b></span></button></${Pop}>`}</span>
     <span class="rel"><button class="pick" data-pop onClick=${() => setMenu(menu === 'env' ? null : 'env')}><${Icon} n=${d.worktree ? 'git-branch' : 'laptop'} s=${14} />${d.worktree ? 'Worktree' : t('Local')}<${Icon} n="chevron-down" s=${13} /></button>
     ${menu === 'env' && html`<${Pop} onClose=${() => setMenu(null)} cls="dn" label="Environment"><button class="row" onClick=${() => { set({ draft: { ...d, worktree: false } }); setMenu(null); }}><${Icon} n="laptop" /><span><b>Local</b><small>Works directly in the folder</small></span>${!d.worktree && html`<${Icon} n="check" s=${15} />`}</button><button class="row" disabled=${!d.cwd} onClick=${() => { set({ draft: { ...d, worktree: true } }); setMenu(null); }}><${Icon} n="git-branch" /><span><b>Worktree</b><small>${d.cwd ? t('A separate copy on its own Git branch') : t('Needs a folder with Git')}</small></span>${d.worktree && html`<${Icon} n="check" s=${15} />`}</button></${Pop}>`}</span>`;
 }
