@@ -28,6 +28,11 @@ Claude Code, Codex (ChatGPT), Gemini CLI and OpenCode share a single chat. Every
 - **Several accounts per provider.** Two Claude accounts, one ChatGPT, one Gemini, or any other mix. Each account has its own profile folder.
 - **Automatic switching.** When a limit is reached in the middle of a task, the next account in your order continues. When every account is empty, the session waits for the reset and then goes on by itself.
 - **Duo mode.** Several AIs share one task: one plans, one builds, one checks, and what the check finds gets repaired (at most twice). You choose account, model and effort for every step.
+- **Battle.** Two AIs get the same task, each in its own copy of the folder. Compare the results and pick the winner, only its changes reach your files.
+- **Night shift.** Write a list of tasks in the evening. They are worked through one by one, accounts switch when one is empty, and in the morning there is a report.
+- **Rewind.** Put your files back to how they were before a message. What you changed yourself stays, and it can be undone. Needs Git on the PC.
+- **Send now.** Write while the AI works. Your message waits in line, or the AI pauses and reads it at once (Ctrl+Enter).
+- **Jump Wrapped.** Your year with the AIs as a picture to share, without account names or chats.
 - **A protocol for the next AI.** Every request, every step and the exact point where work stopped is written down as it happens and handed over. No model is needed for that, so it also works when the old account is already empty.
 - **On your phone.** Read along, answer questions and start new tasks from Android while the AIs work on your PC. The phone talks straight to your PC, encrypted and without a server in between. More [below](#jump-code-on-your-phone).
 - **All limits in one place**, with confetti when one resets: small for the 5-hour limit, huge for the weekly one.
@@ -38,7 +43,9 @@ Claude Code, Codex (ChatGPT), Gemini CLI and OpenCode share a single chat. Every
 - **Seasons.** Snow piles up on the composer until the bot shovels it away. There are fireworks at New Year, a rabbit that hides eggs at Easter and a pool in summer.
 - **Plugins.** On first start Jump Code finds the plugins and skills of Claude Code, the Claude app and Codex on your PC and copies them into one library. You can install more from the official catalog, from GitHub or from a folder.
 - **PC control.** Every AI can see the screen and use mouse, keyboard and programs. The permission mode decides whether it asks first. `Ctrl+Alt+Esc` stops everything.
-- Permission prompts, plan mode, diffs, file browser, terminal, web preview, Git worktrees, projects, scheduled tasks, search, voice typing, dark and light theme, English and German.
+- Permission prompts, plan mode, diffs, file browser, terminal, web preview, Git worktrees, projects, scheduled tasks, search, voice typing, dark and light theme. In English, German, Spanish, French, Italian, Polish, Portuguese and Turkish.
+
+<img src="docs/battle.png" width="520" alt="A battle: Claude and ChatGPT side by side with the same task">
 
 ![Usage limits of several accounts](docs/limits.png)
 
@@ -102,6 +109,8 @@ Everything is stored in `%USERPROFILE%\.jumpcode`. There is no telemetry.
 | --- | --- |
 | `src/main/engine.js` | sessions, turns, switching, waiting, scheduled tasks |
 | `src/main/duo.js` | duo mode: who comes next and what each AI is told |
+| `src/main/battle.js`, `night.js`, `wrapped.js` | battles, the night shift and the numbers for the picture of your year |
+| `src/main/rewind.js` | snapshots of the project folder in a hidden Git store, used by rewind and battles |
 | `src/main/limits.js` | normalizes limits, detects resets, picks the next account |
 | `src/main/handoff.js` | the protocol and the handover text |
 | `src/main/providers/` | one adapter per interface |

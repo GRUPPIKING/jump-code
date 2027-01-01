@@ -47,6 +47,13 @@ rl.createInterface({ input: process.stdin }).on('line', l => {
     if (/forever/.test(said)) return;
     return void setTimeout(() => { sys({ subtype: 'task_notification' }); sys({ subtype: 'background_tasks_changed', tasks: [{ task_id: 'b', task_type: 'local_bash' }] }); sys({ subtype: 'init', model: 'fake' }); done('Both agents are done.'); ok(); }, 300);
   }
+  const job = said.split('\n').findLast(x => x.startsWith('FILES '));
+  if (job) { // really changes files: "edit" with its own tool, "shell" the way a command would. null deletes
+    const { edit = {}, shell = {}, hang } = JSON.parse(job.slice(6)), put = ([f, v]) => { const p = path.join(process.cwd(), f); if (v === null) fs.rmSync(p); else { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, v); } };
+    for (const [i, x] of Object.entries(edit).entries()) { put(x); const id = 'f' + Date.now() + i; out({ type: 'assistant', message: { model: 'fake', content: [{ type: 'tool_use', id, name: 'Write', input: { file_path: path.join(process.cwd(), x[0]), content: String(x[1]) } }] } }); out({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content: 'ok' }] } }); }
+    Object.entries(shell).forEach(put); if (hang) return text('working');
+    done('Files done.'); return out({ type: 'result', subtype: 'success', is_error: false, usage: { input_tokens: 5, output_tokens: 5 } });
+  }
   if (/slowly/.test(said)) return text('working');
   text('Done by ' + c.email); done('Done by ' + c.email); out({ type: 'result', subtype: 'success', is_error: false, usage: { input_tokens: 5, output_tokens: 5 } });
 }).on('close', () => process.exit(0));

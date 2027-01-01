@@ -5,7 +5,7 @@ const cut = (s, n) => { s = String(s || '').trim(); return s.length > n ? s.slic
 const line = (s, n) => cut(String(s || '').replace(/\s+/g, ' '), n);
 const time = ts => ts ? new Date(ts).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : '--:--';
 const RESULT = { done: 'ok', error: 'failed', running: 'running', stopped: 'interrupted' };
-const REASON = { limit: 'usage limit reached', auth: 'sign-in expired', manual: 'switched by the user', user: 'stopped by the user', error: 'error', done: 'finished', crash: 'the app was closed' };
+const REASON = { limit: 'usage limit reached', auth: 'sign-in expired', manual: 'switched by the user', user: 'stopped by the user', error: 'error', done: 'finished', crash: 'the app was closed', now: 'the user sent a new message' };
 const STEP = { plan: 'plans', build: 'builds', check: 'checks' };
 
 function facts(events) {
@@ -49,6 +49,7 @@ function steps(events, names = {}, long = 1500) {
     else if (e.type === 'tool' && !e.parent) rows.push(`- ${time(e.ts)} ${who} → ${line(e.title || e.name, 200)}: ${RESULT[e.status] || e.status}${e.status === 'error' ? ` (${line(e.output, 240)})` : ''}`);
     else if (e.type === 'switch') rows.push(`- ${time(e.ts)} Switched: ${e.fromName} → ${e.toName} (${REASON[e.reason] || e.reason})`);
     else if (e.type === 'duo') rows.push(`- ${time(e.ts)} Duo mode: ${e.name} ${STEP[e.at]}${e.verdict ? e.verdict === 'ok' ? ' (result: all good)' : ' (result: has to be repaired)' : ''}`);
+    else if (e.type === 'rewind') rows.push(`- ${time(e.ts)} ${e.what === 'battle' ? 'The user chose this result. Its changes were copied into the folder' : 'The user put files back to an earlier state'}${e.undone ? ' (taken back later)' : ''}: ${line(e.paths.join(', '), 600)}`);
     else if (e.type === 'stop') rows.push(`- ${time(e.ts)} ${who} stopped: ${REASON[e.reason] || e.reason}`);
   }
   return rows;
@@ -67,7 +68,7 @@ function protocol(session, events, names, max = Infinity, long = max === Infinit
 /** Text for the account that takes over. missed = events this account has not seen yet. */
 function compose({ session, events, missed, input, reason, returning, names, file }) {
   const past = missed.filter(e => !(input && e.seq === input.seq) && e.type !== 'stop' && e.type !== 'notice');
-  if (!past.some(e => !['switch', 'duo', 'turn'].includes(e.type))) return input ? input.text : 'Please continue where you stopped.';
+  if (!past.some(e => !['switch', 'duo', 'turn', 'rewind'].includes(e.type))) return input ? input.text : 'Please continue where you stopped.';
   const takeover = reason === 'limit' || reason === 'auth';
   const all = events.filter(e => !(input && e.seq === input.seq) || takeover);
   const parts = ['<handover>\n' + (takeover

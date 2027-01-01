@@ -67,7 +67,7 @@ export class Link {
 
   async refresh() {
     const { value: s, n } = await this.ask('state'); this.next = n; this.queue = [];
-    for (const k of ['accounts', 'sessions', 'projects', 'tasks']) this.on(k, s[k]);
+    for (const k of ['accounts', 'sessions', 'projects', 'tasks', 'night']) if (s[k]) this.on(k, s[k]);
     for (const id of this.opened) this.on('changed', id);
     return s;
   }

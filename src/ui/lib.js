@@ -23,6 +23,7 @@ export function toast(text, level = 'ok') { const n = { id: ++toastId, text, lev
 /** S.phone is only set in the app for phones (mobile/). There the sidebar is a drawer that closes after a choice. */
 export function go(view, replace) {
   if (S.phone && S.config.sidebar && !S.phone.wide.matches) run('config', { sidebar: false });
+  const b = view.page === 'session' && S.sessions[view.id]?.battle; if (b && !b.picked) view = { page: 'battle', id: b.id };
   if (JSON.stringify(view) === JSON.stringify(S.view)) return;
   if (!replace) S.history.push(S.view); S.future = [];
   show(view);

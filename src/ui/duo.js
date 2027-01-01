@@ -9,10 +9,10 @@ export function team(s) {
   const d = saved ? { ...saved, plan: ok(saved.plan), check: ok(saved.check) } : { on: false, plan: { acc: other?.id }, check: { acc: other?.id } };
   return { ...d, on: !!src.duo?.on && !!(d.plan || d.check), other: other?.id };
 }
-const mine = (s, r) => ({ models: { [r.acc]: r.model ?? undefined }, efforts: { [r.acc]: r.effort ?? undefined } });
+export const mine = (s, r) => ({ models: { [r.acc]: r.model ?? undefined }, efforts: { [r.acc]: r.effort ?? undefined } });
 
 /** Account, model and level of one step. */
-function Who({ name, a, c, onAcc, onModel, onEffort }) {
+export function Who({ name, a, c, onAcc, onModel, onEffort }) {
   const list = a?.models || [], models = c.id && list.length && !c.model ? [{ id: c.id, name: c.id }, ...list] : list;
   return html`<div class="duo-w"><${Logo} p=${a?.provider} s=${18} />
     <select class="inp" aria-label=${t`Account: ${name}`} value=${a?.id} onChange=${e => onAcc(e.target.value)}>${S.accounts.filter(x => x.enabled !== false || x === a).map(x => html`<option key=${x.id} value=${x.id} selected=${x === a}>${x.name}${x.loggedIn === false ? ` (${t('signed out')})` : ''}</option>`)}</select>

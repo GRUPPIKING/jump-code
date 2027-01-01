@@ -2,6 +2,8 @@ import { S, set, call, run, toast, go, html, t, useState, useEffect, useRef, use
 import { Head, theme } from './fx.js';
 import { Effort, effortName } from './effort.js';
 import { DuoButton, DuoPicker, DuoStep } from './duo.js';
+import { BattleButton, BattlePicker, rival } from './battle.js';
+import { RewindRow } from './rewind.js';
 import { show as play } from './show.js';
 import { Season } from './season.js';
 
@@ -51,12 +53,13 @@ const Thumb = ({ a }) => { const [src, setSrc] = useState(null); useEffect(() =>
 class Row extends Component {
   shouldComponentUpdate(p) { return p.e !== this.props.e || p.last !== this.props.last; }
   render({ e, sid, last }) {
-    if (e.type === 'user') return html`<div class="user"><div class="bubble">${e.attachments?.length ? html`<div class="atts">${e.attachments.map(a => html`<${Thumb} a=${a} />`)}</div>` : null}<div class="utext">${e.text}</div></div><div class="mini"><span>${clock(e.ts)}</span><button class="ib s" aria-label="Copy" onClick=${() => { run('copy', e.text); toast(t('Copied')); }}><${Icon} n="copy" s=${13} /></button></div></div>`;
+    if (e.type === 'user') return html`<div class="user"><div class="bubble">${e.attachments?.length ? html`<div class="atts">${e.attachments.map(a => html`<${Thumb} a=${a} />`)}</div>` : null}<div class="utext">${e.text}</div></div><div class="mini"><span>${clock(e.ts)}</span><button class="ib s" aria-label="Copy" onClick=${() => { run('copy', e.text); toast(t('Copied')); }}><${Icon} n="copy" s=${13} /></button>${e.snaps?.length > 0 && e.seq > (S.sessions[sid]?.rewindFrom || 0) && html`<button class="ib s" aria-label="Rewind files" title="Put the files back to how they were before this message" onClick=${() => set({ rewind: { sid, id: e.id } })}><${Icon} n="history" s=${13} /></button>`}</div></div>`;
     if (e.type === 'text') return html`<div class="msg"><div class="md" dangerouslySetInnerHTML=${{ __html: md(e.text) }}></div>${e.partial && html`<span class="mute">Interrupted here</span>`}</div>`;
     if (e.type === 'switch') return html`<div class="switch-ev"><span class="line"></span><span class="hop"><${Logo} p=${e.fromProvider} s=${18} /><b>${e.fromName}</b><${Icon} n="arrow-right" s=${14} /><${Logo} p=${e.toProvider} s=${18} /><b>${e.toName}</b></span><button class="link" onClick=${() => set({ pane: 'protocol' })}>${REASON[e.reason] || t('Switched')} · ${t('protocol handed over')}</button><span class="line"></span></div>`;
     if (e.type === 'duo') return html`<${DuoStep} e=${e} />`;
+    if (e.type === 'rewind') return html`<${RewindRow} e=${e} sid=${sid} />`;
     if (e.type === 'notice') return html`<div class=${'notice ' + (e.level || '')}><${Icon} n=${e.level === 'error' ? 'triangle-alert' : e.level === 'note' ? 'scroll-text' : 'info'} s=${15} /><div>${e.level === 'note' && html`<b>Handover note for the next AI</b>`}<div style="white-space:pre-wrap">${e.text}</div></div></div>`;
-    if (e.type === 'stop') return e.reason === 'limit' || e.reason === 'auth' ? null : html`<div class=${'notice ' + (e.reason === 'error' ? 'error' : '')}><${Icon} n=${e.reason === 'error' ? 'triangle-alert' : 'square'} s=${15} /><div style="white-space:pre-wrap">${e.reason === 'error' ? e.detail || t('Something went wrong.') : t('Stopped.')}</div>${last && html`<button class="btn s" onClick=${() => run('resume', sid)}>Continue</button>`}</div>`;
+    if (e.type === 'stop') return ['limit', 'auth', 'now'].includes(e.reason) ? null : html`<div class=${'notice ' + (e.reason === 'error' ? 'error' : '')}><${Icon} n=${e.reason === 'error' ? 'triangle-alert' : 'square'} s=${15} /><div style="white-space:pre-wrap">${e.reason === 'error' ? e.detail || t('Something went wrong.') : t('Stopped.')}</div>${last && html`<button class="btn s" onClick=${() => run('resume', sid)}>Continue</button>`}</div>`;
     if (e.type === 'turn') return html`<div class="turn-ev"><span>${dur(e.ms)}</span>${S.phone && html`<button class="ib s" aria-label="Report this answer" onClick=${() => { const l = S.open[sid].events; set({ report: { text: l.slice(0, l.indexOf(e)).findLast(x => x.type === 'text')?.text || '' } }); }}><${Icon} n="flag" s=${13} /></button>`}</div>`;
     return null;
   }
@@ -144,11 +147,11 @@ export function AiPicker({ s, onClose, anchor }) {
 }
 
 // ================= Composer =================
-const LOCAL = [{ name: 'account', desc: t('Switch AI or account') }, { name: 'limits', desc: t('Show the usage limits of all accounts') }, { name: 'protocol', desc: t('Show the protocol of this session') }, { name: 'plan', desc: t('Turn plan mode on or off') }, { name: 'duo', desc: t('Let several AIs work together') }, { name: 'terminal', desc: t('Open a terminal') }, { name: 'new', desc: t('New session') }];
+const LOCAL = [{ name: 'account', desc: t('Switch AI or account') }, { name: 'limits', desc: t('Show the usage limits of all accounts') }, { name: 'protocol', desc: t('Show the protocol of this session') }, { name: 'plan', desc: t('Turn plan mode on or off') }, { name: 'duo', desc: t('Let several AIs work together') }, { name: 'battle', desc: t('Let two AIs compete') }, { name: 'night', desc: t('Plan tasks for the night') }, { name: 'terminal', desc: t('Open a terminal') }, { name: 'new', desc: t('New session') }];
 /** Everything that can follow a slash: app commands, commands of the AI, and every skill of every plugin. */
 function slashList(q, a, native) {
   const lib = (S.skills || []).filter(x => !x.for || x.for === a?.provider), have = new Set(lib.flatMap(x => [x.id, x.skill])), rank = x => (x.name.toLowerCase().startsWith(q) || x.short?.toLowerCase().startsWith(q) ? 0 : x.name.toLowerCase().includes(q) ? 1 : 2);
-  const all = [...LOCAL.filter(x => !S.phone || x.name !== 'terminal').map(x => ({ ...x, local: true, group: t('Jump Code') })), ...native.filter(x => !have.has(x.name) && !have.has(x.name.split(':').pop())).map(x => ({ ...x, group: a?.name || 'AI' })), ...lib.map(x => ({ name: x.id, short: x.skill, desc: x.description, group: x.plugin, skill: true }))];
+  const all = [...LOCAL.filter(x => (!S.phone || x.name !== 'terminal') && (S.night || !['battle', 'night'].includes(x.name))).map(x => ({ ...x, local: true, group: t('Jump Code') })), ...native.filter(x => !have.has(x.name) && !have.has(x.name.split(':').pop())).map(x => ({ ...x, group: a?.name || 'AI' })), ...lib.map(x => ({ name: x.id, short: x.skill, desc: x.description, group: x.plugin, skill: true }))];
   const order = [...new Set(['Jump Code', a?.name, 'my-skills', 'jump-skills', ...all.map(x => x.group).sort((x, y) => x.localeCompare(y))])];
   const hit = all.filter(x => !q || (x.name + ' ' + (x.desc || '')).toLowerCase().includes(q));
   return q ? hit.sort((x, y) => rank(x) - rank(y)).slice(0, 80) : hit.sort((x, y) => order.indexOf(x.group) - order.indexOf(y.group));
@@ -170,7 +173,7 @@ export function Composer({ s }) {
     setSug(null);
   }
   function local(n) {
-    if (n === 'account') setMenu('ai'); else if (n === 'duo') setMenu(chat ? null : 'duo'); else if (n === 'limits') S.phone ? go({ page: 'settings', tab: 'usage' }) : set({ usageOpen: true }); else if (n === 'protocol') s && set({ pane: 'protocol' }); else if (n === 'terminal') s && set({ pane: 'terminal' }); else if (n === 'plan') setMode(mode.id === 'plan' ? 'ask' : 'plan'); else if (n === 'new') go({ page: 'home' }); else return false;
+    if (n === 'account') setMenu('ai'); else if (n === 'duo') setMenu(chat ? null : 'duo'); else if (n === 'battle') s ? go({ page: 'home' }) : setMenu(chat ? null : 'battle'); else if (n === 'night') go({ page: 'night' }); else if (n === 'limits') S.phone ? go({ page: 'settings', tab: 'usage' }) : set({ usageOpen: true }); else if (n === 'protocol') s && set({ pane: 'protocol' }); else if (n === 'terminal') s && set({ pane: 'terminal' }); else if (n === 'plan') setMode(mode.id === 'plan' ? 'ask' : 'plan'); else if (n === 'new') go({ page: 'home' }); else return false;
     return true;
   }
   function choose(x) {
@@ -178,14 +181,15 @@ export function Composer({ s }) {
     else { const p = ta.current.selectionStart; setText(text.slice(0, sug.start) + x.name + ' ' + text.slice(p)); setSug(null); }
     ta.current.focus();
   }
-  async function submit() {
+  async function submit(now) {
     const v = text.trim(); if (!v && !files.length) return;
     if (/^\/\w+$/.test(v) && LOCAL.some(l => l.name === v.slice(1))) { setText(''); return local(v.slice(1)); }
     if (!S.accounts.some(x => x.enabled !== false && x.loggedIn !== false)) { if (!S.phone) set({ adding: true }); return toast(t('Connect an account first.'), 'error'); }
-    const msg = { text: v || t('Take a look at the attachment.'), attachments: files };
+    const msg = { text: v || t('Take a look at the attachment.'), attachments: files, now: now === true && !!busy }, x = S.draft, foe = !s && !chat && S.night && rival();
     let id = s?.id;
     try {
-      if (!s) { const x = S.draft; const n = await call('create', { kind: S.tab, cwd: chat ? null : x.cwd, worktree: !chat && x.worktree, project: x.project, acc: x.acc, model: x.models?.[x.acc], effort: x.efforts?.[x.acc], ultra: x.ultra, duo: x.duo, mode: x.mode }); id = n.id; S.sessions[id] = n; }
+      if (foe?.on) { setText(''); setFiles([]); try { const b = await call('battle', { text: msg.text, attachments: files, cwd: x.cwd, mode: x.mode, sides: [{ acc: x.acc, model: x.models?.[x.acc], effort: x.efforts?.[x.acc] }, foe] }); set({ draft: { ...S.draft, battle: { ...foe, on: false } } }); return go({ page: 'battle', id: b.id }); } catch (e) { setText(v); setFiles(files); return toast(e.message, 'error'); } }
+      if (!s) { const n = await call('create', { kind: S.tab, cwd: chat ? null : x.cwd, worktree: !chat && x.worktree, project: x.project, acc: x.acc, model: x.models?.[x.acc], effort: x.efforts?.[x.acc], ultra: x.ultra, duo: x.duo, mode: x.mode }); id = n.id; S.sessions[id] = n; }
       setText(''); setFiles([]); await call('send', id, msg); if (!s) go({ page: 'session', id });
     } catch (e) {
       toast(e.message, 'error'); if (s || !id) { setText(v); return setFiles(files); }
@@ -198,7 +202,7 @@ export function Composer({ s }) {
       if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); return choose(sug.list[sug.i]); }
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); return setSug(null); }
     }
-    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !S.phone) { e.preventDefault(); submit(); }
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !S.phone) { e.preventDefault(); submit(e.ctrlKey); }
     else if (e.key === 'Tab' && e.shiftKey) { e.preventDefault(); setMode(MODES[(MODES.indexOf(mode) + 1) % 4].id); }
   }
   async function take(list) { for (const f of list) { try { const p = window.jump.pathOf(f); const x = p ? await call('attach', p) : await call('paste', await f.arrayBuffer(), f.type || 'image/png'); setFiles(v => [...v, x]); } catch (e) { toast(e.message, 'error'); } } }
@@ -212,10 +216,12 @@ export function Composer({ s }) {
         ${!chat && html`<span class="rel"><button class=${'mode m-' + mode.id} data-pop onClick=${() => setMenu(menu === 'mode' ? null : 'mode')} title="Shift+Tab switches"><${Icon} n=${mode.icon} s=${14} />${mode.name}</button>${menu === 'mode' && html`<${Pop} onClose=${() => setMenu(null)} cls="up" label="Permissions">${MODES.map(m => html`<button class=${'row' + (m === mode ? ' on' : '')} onClick=${() => { setMode(m.id); setMenu(null); }}><${Icon} n=${m.icon} /><span><b>${m.name}</b><small>${m.desc}</small></span>${m === mode && html`<${Icon} n="check" s=${15} />`}</button>`)}</${Pop}>`}</span>`}
         <span class="grow"></span>
         <button class="ib pc" aria-label="Dictate" title="Dictate (Windows voice typing)" onClick=${() => { ta.current.focus(); run('dictate'); }}><${Icon} n="mic" s=${17} /></button>
-        ${busy && !text.trim() ? html`<button class="send stop" aria-label="Stop" title="Stop (Esc)" onClick=${() => run('interrupt', s.id)}><${Icon} n="square" s=${14} /></button>` : html`<button class="send" aria-label="Send" disabled=${!text.trim() && !files.length} onClick=${submit}><${Icon} n="arrow-up" s=${18} /></button>`}</div>
+        ${busy && S.night && (text.trim() || files.length > 0) && html`<button class="btn s now" title="The AI pauses, reads this and goes on with it (Ctrl+Enter)" onClick=${() => submit(true)}><${Icon} n="zap" s=${13} />Send now</button>`}
+        ${busy && !text.trim() && !files.length ? html`<button class="send stop" aria-label="Stop" title="Stop (Esc)" onClick=${() => run('interrupt', s.id)}><${Icon} n="square" s=${14} /></button>` : html`<button class="send" aria-label="Send" title=${busy ? t('Queue the next message') : undefined} disabled=${!text.trim() && !files.length} onClick=${submit}><${Icon} n="arrow-up" s=${18} /></button>`}</div>
     </div>
     <div class="under">${s ? html`<span class="mute ell" title=${s.cwd}>${s.kind === 'chat' ? 'Chat' : s.folder ? html`<${Icon} n=${s.branch ? 'git-branch' : 'folder'} s=${14} />${base(s.folder)}${s.branch ? ' · ' + s.branch : ''}` : t('No folder')}</span>` : chat ? html`<span class="mute">Chat that changes nothing on your PC</span>` : html`<${FolderPick} menu=${menu} setMenu=${setMenu} />`}
       <span class="grow"></span>
+      ${!s && !chat && a && S.night && html`<span class="rel"><${BattleButton} onClick=${() => setMenu(menu === 'battle' ? null : 'battle')} />${menu === 'battle' && html`<${BattlePicker} onClose=${() => setMenu(null)} />`}</span>`}
       ${!chat && a && html`<span class="rel"><${DuoButton} s=${s} onClick=${() => setMenu(menu === 'duo' ? null : 'duo')} />${menu === 'duo' && html`<${DuoPicker} s=${s} anchor=${s ? 'up' : 'dn'} onClose=${() => setMenu(null)} />`}</span>`}
       <span class="rel"><button class="pick-ai" data-pop onClick=${() => setMenu(menu === 'ai' ? null : 'ai')}>${a ? html`<${Logo} p=${a.provider} s=${15} /><span>${a.name}</span><b>${c.name}</b>${c.effort && html`<span class="mute">${effortName(a.provider, c.effort)}</span>`}${canUltra(s, a, c) && (s || S.draft).ultra && html`<em class="ultra-t">Ultracode</em>`}` : t('Connect an account')}<${Icon} n="chevron-down" s=${13} /></button>${menu === 'ai' && html`<${AiPicker} s=${s} anchor=${s ? 'up' : 'dn'} onClose=${() => setMenu(null)} />`}</span></div>
   </div>`;

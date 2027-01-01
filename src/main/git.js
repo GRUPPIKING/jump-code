@@ -31,4 +31,4 @@ async function worktree(folder, id) {
   await git(root, ['worktree', 'add', '-b', branch, dir]);
   return { dir, branch };
 }
-module.exports = { status, diff, worktree };
+module.exports = { status, diff, worktree, exe };

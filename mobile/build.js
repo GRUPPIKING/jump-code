@@ -5,7 +5,7 @@ if (!fs.existsSync(path.join(ui, 'vendor', 'icons.js'))) throw new Error('Run "n
 fs.rmSync(www, { recursive: true, force: true });
 fs.cpSync(ui, www, { recursive: true, filter: f => !/index\.html$|\.ico$|xterm\.(js|css)$|fit\.js$/.test(f) });
 fs.cpSync(path.join(here, 'app'), www, { recursive: true });
-fs.mkdirSync(to('locales')); fs.copyFileSync(path.join(here, '..', 'src', 'locales', 'de.json'), to('locales', 'de.json'));
+fs.cpSync(path.join(here, '..', 'src', 'locales'), to('locales'), { recursive: true });
 // The phone has no terminal, so the library for it stays out.
 fs.writeFileSync(to('vendor', 'xterm.js'), 'export class Terminal {}'); fs.writeFileSync(to('vendor', 'fit.js'), 'export class FitAddon {}');
 const jsqr = path.join(here, 'node_modules', 'jsqr');

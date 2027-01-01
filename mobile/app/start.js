@@ -6,7 +6,7 @@ const own = load('config', {}), handlers = new Set(), emit = (type, data) => { f
 const wide = matchMedia('(min-width: 1001px), (min-width: 761px) and (min-height: 501px)'), light = matchMedia('(prefers-color-scheme: light)'), theme = () => light.matches ? 'light' : 'dark';
 let link = null, demo = null, first = null, base = {};
 
-const lang = navigator.language.startsWith('de') ? 'de' : 'en', dict = lang === 'de' ? await fetch('locales/de.json').then(r => r.json()) : {};
+const lang = ['de', 'es', 'fr', 'it', 'pl', 'pt', 'tr'].find(l => navigator.language.startsWith(l)) || 'en', dict = lang === 'en' ? {} : await fetch(`locales/${lang}.json`).then(r => r.json());
 const config = () => ({ ...base, sidebar: wide.matches, ...own, language: lang });
 /** Photos of a phone are large. AIs scale pictures down to about this size anyway. */
 async function shrink(file) {

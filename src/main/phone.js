@@ -7,10 +7,10 @@ const store = require('./store'), { t } = require('./i18n');
 
 const PORT = 47600, MAX_BODY = 12e6, MAX_HELD = 4e7, MAX_LOG = 8e6, WAIT_MS = 25000, PAIR_MS = 10 * 60000, IDLE_MS = 2 * 60000;
 /** What a phone may do. Accounts, sign-ins, plugins, settings, terminals and dialogs of the PC are deliberately missing. */
-const ALLOWED = new Set(['state', 'create', 'send', 'open', 'update', 'remove', 'answer', 'interrupt', 'stopAll', 'resume', 'unqueue', 'protocol', 'search', 'refresh', 'tokens', 'skills', 'skillRead', 'saveProject', 'removeProject', 'saveTask', 'removeTask', 'runTask', 'files', 'folderFiles', 'tree', 'read', 'git', 'gitDiff', 'library', 'thumb', 'paste', 'trust']);
+const ALLOWED = new Set(['state', 'create', 'send', 'open', 'update', 'remove', 'answer', 'interrupt', 'stopAll', 'resume', 'unqueue', 'sendNow', 'rewindPlan', 'rewind', 'rewindUndo', 'battle', 'battlePick', 'nightSave', 'nightRemove', 'nightOrder', 'nightMode', 'nightClear', 'nightStart', 'nightStop', 'wrapped', 'protocol', 'search', 'refresh', 'tokens', 'skills', 'skillRead', 'saveProject', 'removeProject', 'saveTask', 'removeTask', 'runTask', 'files', 'folderFiles', 'tree', 'read', 'git', 'gitDiff', 'library', 'thumb', 'paste', 'trust']);
 /** What must not happen twice if the answer got lost on the way and the phone asks again. */
-const ONCE = new Set(['create', 'send', 'answer', 'paste', 'saveProject', 'saveTask', 'runTask']);
-const EVENTS = new Set(['accounts', 'sessions', 'changed', 'projects', 'tasks', 'session', 'removed', 'event', 'delta', 'status', 'commands', 'ask', 'answered', 'finished', 'switched', 'reset', 'toast']);
+const ONCE = new Set(['create', 'send', 'answer', 'paste', 'saveProject', 'saveTask', 'runTask', 'rewind', 'rewindUndo', 'battle', 'battlePick', 'nightSave']);
+const EVENTS = new Set(['accounts', 'sessions', 'changed', 'projects', 'tasks', 'session', 'removed', 'event', 'delta', 'status', 'commands', 'ask', 'answered', 'finished', 'switched', 'reset', 'toast', 'night', 'nightDone']);
 
 const id = n => randomBytes(n).toString('base64url');
 function seal(key, aad, data) {
@@ -113,7 +113,9 @@ class Phone {
   guard(m, a) {
     const known = f => !f || this.engine.config.trusted.includes(f), folder = f => { if (!known(f)) throw new Error(t('Open this folder once on your PC first.')); return f; };
     if (m === 'trust') return folder(a[0]);
-    if (m === 'create') folder(a[0]?.cwd);
+    if (m === 'create' || m === 'battle') folder(a[0]?.cwd);
+    if (m === 'nightSave') { if (this.engine.night.d.tasks.find(x => x.id === a[0]?.id)?.folder !== a[0]?.folder) folder(a[0]?.folder); }
+    if (m === 'battle') for (const x of [a[0]?.attachments || []].flat()) this.file(x?.path);
     if (m === 'saveProject' && this.engine.projects.find(p => p.id === a[0]?.id)?.folder !== a[0]?.folder) folder(a[0]?.folder);
     if (m === 'saveTask' && 'folder' in (a[0] || {}) && this.engine.tasks.find(x => x.id === a[0].id)?.folder !== a[0].folder) folder(a[0].folder);
     if (m === 'thumb') this.file(a[0]);

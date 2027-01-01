@@ -1,12 +1,13 @@
 'use strict';
 const fs = require('fs'), path = require('path'), { randomUUID } = require('crypto'), { EventEmitter } = require('events');
-const store = require('./store'), limits = require('./limits'), handoff = require('./handoff'), duo = require('./duo'), plugins = require('./plugins'), git = require('./git');
+const store = require('./store'), limits = require('./limits'), handoff = require('./handoff'), duo = require('./duo'), rewind = require('./rewind'), plugins = require('./plugins'), git = require('./git');
 const history = require('./history'), skills = require('./skills'), { Tokens } = require('./tokens');
+const { Battle } = require('./battle'), { Night } = require('./night'), wrapped = require('./wrapped');
 const { PROVIDERS } = require('./cli'), { t, setLanguage } = require('./i18n');
 const { Claude } = require('./providers/claude'), { Codex } = require('./providers/codex'), { Acp } = require('./providers/acp');
 
 const POLL_MS = 5 * 60000, TICK_MS = Number(process.env.JUMPCODE_TICK) || 15000;
-const DEFAULTS = { language: 'en', name: '', theme: 'dark', confetti: true, animations: true, sound: true, notify: true, autoSwitch: true, autoResume: true, strategy: 'order', noteAt: 92, mode: 'ask', acc: null, pc: true, trusted: [], sidebar: true, season: 'auto', imports: true, hidden: [], duo: null, phone: false };
+const DEFAULTS = { language: 'en', name: '', theme: 'dark', confetti: true, animations: true, sound: true, notify: true, autoSwitch: true, autoResume: true, strategy: 'order', noteAt: 92, mode: 'ask', acc: null, pc: true, trusted: [], sidebar: true, season: 'auto', imports: true, hidden: [], duo: null, phone: false, rewind: true };
 const LOOKING = ['read', 'search', 'web', 'ask', 'skill', 'plan'];
 const PUBLIC = a => { const { secretEnc, secret, count, ...r } = a; return { ...r, hasKey: !!secretEnc }; };
 
@@ -22,7 +23,7 @@ class Engine extends EventEmitter {
     this.projects = store.load('projects.json', []);
     this.tasks = store.load('tasks.json', []);
     this.events = new Map(); this.runs = new Map(); this.providers = new Map(); this.probing = new Map(); this.commands = new Map();
-    this.tokens = new Tokens();
+    this.tokens = new Tokens(); this.battle = new Battle(this); this.night = new Night(this);
     this.accounts.forEach(a => { this.arm(a); this.slot(a); });
     for (const s of this.sessions.values()) if (['running', 'asking'].includes(s.state)) this.recover(s);
   }
@@ -33,7 +34,7 @@ class Engine extends EventEmitter {
   start() {
     if (process.env.JUMPCODE_NO_POLL) return; // screenshots with made-up accounts
     for (const a of this.accounts) a.checked = 0; // read every limit once at start
-    this.timer = setInterval(() => this.tick(), TICK_MS); this.tick();
+    this.timer = setInterval(() => this.tick(), TICK_MS); this.tick(); this.night.wake(); setTimeout(() => rewind.tidy(new Set([...this.sessions.values()].filter(s => s.battle && !s.battle.picked && s.folder).map(s => rewind.idOf(s.folder)))), 60000).unref();
   }
   stop() { clearInterval(this.timer); for (const s of this.sessions.values()) if (this.runs.has(s.id)) { this.recover(s); this.writeProtocol(s); } for (const p of this.providers.values()) p.dispose(); store.flush(); }
 
@@ -130,11 +131,10 @@ class Engine extends EventEmitter {
   }
   remove(id) {
     const s = this.sessions.get(id); if (!s) return;
-    this.interrupt(id); for (const p of this.providers.values()) p.close(id);
+    if (s.night) this.night.lost(s); this.interrupt(id); for (const p of this.providers.values()) p.close(id);
     this.hide(s.src?.id, ...Object.values(s.threads || {}).map(x => x.id)); // the original files are never touched
-    this.sessions.delete(id); this.events.delete(id); store.deleteSession(id); setTimeout(() => store.wipe(store.p('workspaces', id)), 1500).unref(); // running programs release the folder first
-   
-    this.save('sessions'); this.emit('ui', 'removed', id);
+    this.sessions.delete(id); this.events.delete(id); store.deleteSession(id); setTimeout(() => { if (!s.folder && !s.battle && s.cwd) rewind.drop(rewind.idOf(s.cwd)); store.wipe(store.p('workspaces', id)); }, 1500).unref(); // running programs release the folder first
+    this.save('sessions'); this.emit('ui', 'removed', id); if (s.battle) this.battle.removed(s);
   }
   // ---------- Chats from other apps ----------
   /** Transcripts that must not be imported (again). */
@@ -202,16 +202,21 @@ class Engine extends EventEmitter {
   // ---------- Messages ----------
   async send(id, m) {
     const s = this.get(id); await this.adopt(s); const run = this.runs.get(id);
-    if (run) { run.queue.push({ qid: randomUUID(), text: m.text, attachments: m.attachments || [] }); return this.touch(s, {}); }
+    if (run) { const q = { qid: randomUUID(), text: m.text, attachments: m.attachments || [] }; run.queue.push(q); this.touch(s, {}); return m.now ? this.sendNow(id, q.qid) : undefined; }
     if (!s.named && !this.list(s).length) s.title = m.text.trim().split('\n')[0].slice(0, 60) || t('New session');
     if (s.state === 'waiting') this.touch(s, { state: 'idle', waitUntil: null, pending: null });
     const ev = this.upsert(s, { type: 'user', text: m.text, attachments: m.attachments?.length ? m.attachments : undefined });
     this.turn(s, ev).catch(e => this.fail(s, e));
   }
+  /** The AI pauses, reads this message and goes on with it. The rest of the queue stays behind it. */
+  sendNow(id, qid) {
+    const run = this.runs.get(id), q = run?.queue.find(x => x.qid === qid); if (!q) return;
+    run.queue = [q, ...run.queue.filter(x => x !== q)]; this.touch(this.get(id), {}); this.interrupt(id, true);
+  }
   unqueue(id, qid) { const r = this.runs.get(id); if (r) { r.queue = r.queue.filter(q => q.qid !== qid); this.touch(this.get(id), {}); } }
   /** Continue after a stop, a crash or a wait. */
   resume(id) { const s = this.get(id); if (this.runs.has(id)) return; const input = [...this.list(s)].reverse().find(e => e.type === 'user'); this.turn(s, input, 'resume').catch(e => this.fail(s, e)); }
-  fail(s, e) { this.runs.delete(s.id); this.upsert(s, { type: 'notice', level: 'error', text: e.message }); this.touch(s, { state: 'error', updated: Date.now() }); }
+  fail(s, e) { this.runs.delete(s.id); this.upsert(s, { type: 'notice', level: 'error', text: e.message }); this.touch(s, { state: 'error', updated: Date.now() }); this.night.settle(s, 'error'); }
 
   async turn(s, input, why = null) {
     const run = { asks: new Map(), live: new Map(), queue: [], started: Date.now(), stopped: false };
@@ -222,15 +227,16 @@ class Engine extends EventEmitter {
     if (run.duo) { for (const k of ['plan', 'check']) if (!this.account(run.duo[k]?.acc)) run.duo[k] = null; if (!run.duo.plan && !run.duo.check) run.duo = null; } // removed accounts leave the team, as the interface shows it
     if (!run.duo) s.step = null; else if (!why || !s.step || (s.step.at !== 'build' && !run.duo[s.step.at])) s.step = duo.first(run.duo);
     run.fresh = !!s.step && !s.step.shown; // a step that had to wait before it began still needs its card
-    const tried = new Set(), lost = new Set();
+    const tried = new Set(), lost = new Set(), step = await this.before(s, input, run);
     let end = null, lastError = '', resumed = why === 'resume'; if (resumed) why = null;
     while (!end) {
       const role = this.role(s);
       let acc = this.account(role ? run.as ||= role.acc : s.acc);
+      if (run.stopped) { s.stop = { reason: run.now ? 'now' : 'user', ts: Date.now(), name: acc?.name, acc: acc?.id }; this.upsert(s, { type: 'stop', reason: s.stop.reason, acc: acc?.id }); end = 'idle'; break; } // stopped before the AI began
       const blocked = !acc || acc.enabled === false || acc.loggedIn === false || tried.has(acc.id) || limits.limitedUntil(this.usage[acc.id], this.modelFor(s, acc));
       if (blocked) {
-        const next = this.config.autoSwitch || !acc ? limits.nextAccount(this.accounts, this.usage, { exclude: tried, strategy: this.config.strategy }) : null;
-        if (!next) { end = this.accounts.some(a => a.enabled !== false && a.loggedIn !== false) ? 'waiting' : 'nologin'; break; }
+        const next = this.config.autoSwitch || !acc ? limits.nextAccount(this.pool(s), this.usage, { exclude: tried, strategy: this.config.strategy }) : null;
+        if (!next) { end = this.pool(s).some(a => a.enabled !== false && a.loggedIn !== false) ? 'waiting' : 'nologin'; break; }
         why = acc?.loggedIn === false ? 'auth' : 'limit';
         if (role) run.as = next.id; else s.acc = next.id; acc = next;
       }
@@ -243,9 +249,9 @@ class Engine extends EventEmitter {
       s.lastAcc = acc.id; run.acc = acc.id; this.touch(s, {});
       const r = await this.attempt(s, run, acc, input, why, resumed).catch(e => ({ error: e.message, missing: e.code === 'NOCLI' }));
       for (const [id, l] of run.live) if (l.kind === 'text' && l.text.trim()) this.upsert(s, { id, type: 'text', text: l.text, partial: true, acc: acc.id });
-      run.live.clear(); run.first = false; this.closeTools(s);
+      run.live.clear(); run.first = false; this.closeTools(s); if (!r.limit && !r.lostThread && !r.auth && !r.missing) s.rewound = null;
       const mark = reason => { s.stop = { reason, ts: Date.now(), name: acc.name, acc: acc.id }; if (reason !== 'done') this.upsert(s, { type: 'stop', reason, acc: acc.id, detail: reason === 'error' ? r.error : undefined }); };
-      if (run.stopped || r.interrupted) { mark('user'); end = 'idle'; }
+      if (run.stopped || r.interrupted) { mark(run.now ? 'now' : 'user'); end = 'idle'; if (run.now && s.threads[acc.id]) s.threads[acc.id].seq = s.seq; } // it knows its own half answer
       else if (r.lostThread && !lost.has(acc.id)) { lost.add(acc.id); this.hide(s.threads[acc.id]?.id); delete s.threads[acc.id]; }
       else if (r.limit) {
         mark('limit'); tried.add(acc.id); why = 'limit';
@@ -267,24 +273,66 @@ class Engine extends EventEmitter {
           if (s.step) { end = null; why = null; resumed = false; tried.clear(); Object.assign(run, { fresh: true, as: null, mark: null, stepAt: Date.now() }); }
           else s.lastAcc = s.acc;
         }
-        this.refresh(acc).catch(() => {}).then(() => this.maybeNote(s, acc));
+        const fresh = this.refresh(acc).catch(() => {}); run.note = () => fresh.then(() => this.maybeNote(s, acc));
       }
     }
-    const queue = run.queue; this.runs.delete(s.id);
+    run.ending = true; await this.after(s, input, step);
+    if (end === 'waiting' && run.stopped && !run.now) { end = 'idle'; s.stop = { ...s.stop, reason: 'user' }; }
+    const queue = run.queue, halted = end === 'idle' && s.stop?.reason === 'user'; this.runs.delete(s.id);
     if (!this.sessions.has(s.id)) return;
     const patch = { state: end, updated: Date.now(), unread: true, runningSince: null };
     if (end === 'waiting') {
-      const free = this.accounts.filter(a => a.enabled !== false && a.loggedIn !== false).map(a => limits.limitedUntil(this.usage[a.id], a.model)).filter(Boolean);
-      Object.assign(patch, { waitUntil: free.length ? Math.min(...free) : Date.now() + 15 * 60000, pending: input?.id || true, heldQueue: queue });
+      const free = this.pool(s).filter(a => a.enabled !== false && a.loggedIn !== false).map(a => limits.limitedUntil(this.usage[a.id], a.model)).filter(Boolean);
+      Object.assign(patch, { waitUntil: free.length ? Math.min(...free) : Date.now() + 15 * 60000, pending: input?.id || true, heldQueue: [...(s.heldQueue || []), ...queue] });
     } else if (end === 'nologin') { patch.state = 'error'; this.upsert(s, { type: 'notice', level: 'error', text: t('No signed-in account available. Please connect one in the settings.') + (lastError ? '\n' + lastError.slice(0, 500) : '') }); }
     this.touch(s, patch); this.writeProtocol(s);
-    const next = [...(end === 'waiting' ? [] : s.heldQueue || []), ...(end === 'waiting' ? [] : queue)];
+    const held = s.heldQueue || [], next = end === 'waiting' ? [] : run.now ? [...queue.slice(0, 1), ...held, ...queue.slice(1)] : [...held, ...queue];
     if (patch.state !== 'idle' || (s.stop?.reason === 'done' && !next.length && !run.stopped)) {
       this.emit('ui', 'finished', { sid: s.id, title: s.title, state: patch.state, waitUntil: patch.waitUntil });
     }
     if (end !== 'waiting') s.heldQueue = null;
-    if (next.length && end === 'idle' && !run.stopped) { await this.send(s.id, next[0]); const r2 = this.runs.get(s.id); if (r2) { r2.queue.push(...next.slice(1).map(q => ({ qid: randomUUID(), ...q }))); this.touch(s, {}); } }
+    if (!next.length || patch.state !== 'idle' || halted) this.night.settle(s, patch.state, { stopped: halted, login: end === 'nologin' });
+    if (next.length && end === 'idle') { await this.send(s.id, next[0]); const r2 = this.runs.get(s.id); if (r2) { r2.queue.push(...next.slice(1).map(q => ({ qid: randomUUID(), ...q }))); this.touch(s, {}); } }
+    run.note?.();
   }
+  /** In a battle a limit must not bring the other AI in, only another account of the same one. */
+  pool(s) { const p = s.battle && !s.battle.picked && s.battle.provider; return p ? this.accounts.filter(a => a.provider === p) : this.accounts; }
+
+  // ---------- Rewind ----------
+  /** Is an AI at work in this folder, above it or below it? */
+  busyIn(dir) { const x = path.resolve(dir).toLowerCase() + path.sep; return [...this.runs.keys()].some(id => { const s = this.sessions.get(id); if (!s) return false; const y = path.resolve(s.cwd).toLowerCase() + path.sep; return x.startsWith(y) || y.startsWith(x); }); }
+  /** Notes the state of the files before an AI starts, and after() the state it leaves. */
+  async before(s, input, run) {
+    if (!input || !this.config.rewind || s.kind === 'chat' || s.noRewind) return null;
+    const slow = setTimeout(() => { run.status = t('Noting the state of your files'); this.emit('ui', 'status', { sid: s.id, text: run.status }); }, 1200);
+    try { const step = { t: Date.now(), b: await Promise.race([rewind.snapshot(rewind.idOf(s.cwd), s.cwd), new Promise(r => { run.halt = r; })]), a: null }; if (!step.b) return null; this.steps(s, input, step); return step; }
+    catch (e) { if (e.code === 'BIG') s.noRewind = true; return null; } finally { clearTimeout(slow); run.halt = null; if (run.status) { run.status = null; this.emit('ui', 'status', { sid: s.id, text: null }); } }
+  }
+  async after(s, input, step) { if (!step || !this.sessions.has(s.id)) return; const repo = rewind.idOf(s.cwd); step.a = await rewind.snapshot(repo, s.cwd).catch(() => null); if (step.a) { const first = this.list(s).find(e => e.type === 'user' && e.snaps?.length && e.seq > (s.rewindFrom || 0))?.snaps[0]?.b || step.b; s.changed = await rewind.changed(repo, s.cwd, first, step.a).catch(() => undefined); } if (this.sessions.has(s.id)) this.steps(s, input, step); }
+  steps(s, input, step) { const e = this.list(s).find(x => x.id === input.id); if (e) this.upsert(s, { id: e.id, type: 'user', snaps: [...(e.snaps || []).filter(x => x.t !== step.t), { ...step }] }); }
+  rewindSteps(s, id) {
+    const repo = rewind.idOf(s.cwd), ev = this.list(s), from = ev.find(e => e.id === id); if (!from?.snaps?.length || from.seq <= (s.rewindFrom || 0) || !rewind.has(repo)) throw new Error(t('The earlier state of these files is no longer there.'));
+    const own = ev.filter(e => e.type === 'rewind' && e.repo === repo && e.seq > (s.rewindFrom || 0)), steps = [...ev.filter(e => e.type === 'user' && e.seq >= from.seq).flatMap(e => e.snaps || []), ...own.flatMap(e => [{ t: e.ts, b: e.before, a: e.after }, ...(e.undos || [])])].filter(x => x.t >= from.snaps[0].t).sort((x, y) => x.t - y.t);
+    const rel = p => path.relative(s.cwd, path.resolve(s.cwd, p)).replace(/\\/g, '/').toLowerCase(), edited = new Set([...ev.filter(e => e.seq > from.seq && e.type === 'tool' && e.kind === 'edit' && e.status === 'done').flatMap(e => (e.diff || []).map(d => rel(d.path))), ...own.flatMap(e => e.paths.map(p => p.toLowerCase()))]);
+    return { steps, edited };
+  }
+  free(s) { if (this.busyIn(s.cwd)) throw new Error(t('Wait until the AI is finished.')); }
+  async rewindPlan(sid, id) { const s = this.get(sid); this.free(s); const { steps, edited } = this.rewindSteps(s, id); return (await rewind.plan(rewind.idOf(s.cwd), s.cwd, steps, edited)).files; }
+  async rewind(sid, id, paths) {
+    const s = this.get(sid), ok = new Set((await this.rewindPlan(sid, id)).filter(f => f.state !== 'mine').map(f => f.path)); this.free(s);
+    const repo = rewind.idOf(s.cwd), r = await rewind.go(repo, s.cwd, this.rewindSteps(s, id).steps[0].b, paths.filter(p => ok.has(p)));
+    this.upsert(s, { type: 'rewind', what: 'files', repo, paths: r.moved, kept: r.failed, before: r.before, after: r.after }); this.tell(s, r.moved); this.touch(s, { updated: Date.now() });
+  }
+  async rewindUndo(sid, id) {
+    const s = this.get(sid), e = this.list(s).find(x => x.id === id); this.free(s); if (!e || e.undone || !rewind.has(e.repo)) throw new Error(t('The earlier state of these files is no longer there.'));
+    const t0 = Date.now(), r = await rewind.undo(e.repo, s.cwd, e);
+    if (!r.moved.length && r.failed.length) throw new Error(t('These files could not be changed. Another program may have them open.'));
+    this.upsert(s, { id, type: 'rewind', undone: !r.failed.length, undos: [...(e.undos || []), { t: t0, b: r.before, a: r.after }], kept: [...r.kept, ...r.failed] }); this.tell(s, r.moved); this.touch(s, {});
+  }
+  /** The next message tells the AI which files were put back. */
+  tell(s, paths) { s.rewound = [...new Set([...(s.rewound || []), ...paths])]; }
+  async wrapped(year) { return wrapped.wrapped(await this.tokenReport(), [...this.sessions.values()].filter(s => !s.src || s.src.copied), s => this.events.get(s.id) || wrapped.read(s), year); }
+
   /** Duo mode: account, model and level of the running step, unless it is the builder, who uses the normal choice of the session. */
   role(s) { const team = this.runs.get(s.id)?.duo; return team && s.step && s.step.at !== 'build' ? team[s.step.at] : null; }
   modelFor(s, a) { const r = this.role(s); return (r?.acc === a.id ? r.model : s.models[a.id]) ?? a.model ?? null; }
@@ -319,11 +367,12 @@ class Engine extends EventEmitter {
     const all = this.list(s), th = s.threads[acc.id], { text: asked, skill } = input && s.step?.at === 'check' ? { text: input.text } : input ? this.useSkill(acc, input.text) : {};
     if (input) input = { ...input, text: asked };
     const known = th?.seq || 0;
-    const unseen = all.some(e => e.seq > known && !['stop', 'notice', 'turn', 'duo'].includes(e.type));
+    const unseen = all.some(e => e.seq > known && !['stop', 'notice', 'turn', 'duo', 'rewind'].includes(e.type));
     let text;
     if (th && known >= (input?.seq || 0) && !unseen) text = run.first && input ? 'The request was:\n\n' + input.text : 'Please continue exactly where you stopped.';
     else text = handoff.compose({ session: s, events: all, missed: all.filter(e => e.seq > known), input, reason: why || (resumed ? 'limit' : null), returning: !!known, names: this.names(), file: this.protocolFile(s) });
     if (run.duo) { const name = id => this.account(id)?.name || 'Another AI'; text += '\n\n' + duo.brief(run.duo, s.step, { plan: name(run.duo.plan?.acc), build: name(s.acc), check: name(run.duo.check?.acc) }); }
+    if (s.rewound?.length) text = `[Jump Code] Since your last answer the user put these files back to an earlier state: ${s.rewound.slice(0, 40).join(', ')}. Read them again before you rely on them.\n\n` + text;
     const files = (input?.attachments || []).filter(a => !/^image\/(png|jpeg|gif|webp)$/.test(a.mime));
     if (files.length) text += '\n\nAttached files:\n' + files.map(a => '- ' + a.path).join('\n');
     this.writeProtocol(s); fs.mkdirSync(store.p('workspaces', s.id), { recursive: true });
@@ -340,7 +389,7 @@ class Engine extends EventEmitter {
       mode: m => { if (!this.role(s)) this.touch(s, { mode: m }); },
       commands: c => { this.commands.set(s.id, c); acc.commands = c.slice(0, 400); this.emit('ui', 'commands', { sid: s.id, commands: c }); },
       windows: w => { if (!w) return; const x = (k, id, kind, label) => w[k] && { id, kind, label, used: Math.round(w[k].utilization * 100), resetsAt: w[k].resetsAt * 1000 }; this.setUsage(acc, { partial: true, windows: [x('five_hour', '5h', '5h', '5-hour limit'), x('seven_day', 'week', 'week', 'Weekly · all models')].filter(Boolean) }); },
-      ask: req => run.stopped ? null : new Promise(resolve => {
+      ask: req => run.stopped ? null : this.night.answer(s, req) !== undefined ? this.night.answer(s, req) : new Promise(resolve => {
         const id = randomUUID(); run.asks.set(id, { req, resolve });
         this.touch(s, { state: 'asking' }); this.emit('ui', 'ask', { sid: s.id, title: s.title, ask: { id, ...req } });
       }),
@@ -353,15 +402,17 @@ class Engine extends EventEmitter {
     if (!run.asks.size) this.touch(s, { state: 'running' });
     q.resolve(a);
   }
-  interrupt(sid) {
+  /** now: only a pause, the next message follows at once. */
+  interrupt(sid, now = false) {
     const s = this.sessions.get(sid), run = this.runs.get(sid);
-    if (s?.state === 'waiting') return this.touch(s, { state: 'idle', waitUntil: null, pending: null });
+    if (s?.state === 'waiting') { this.touch(s, { state: 'idle', waitUntil: null, pending: null }); return this.night.settle(s, 'idle', { stopped: true }); }
     if (!run) return;
-    run.stopped = true;
+    if (!now) { run.queue = []; s.heldQueue = null; this.touch(s, {}); } // what is sent from now on is meant for afterwards
+    run.stopped = true; run.now = now; run.halt?.();
     for (const id of [...run.asks.keys()]) this.answer(sid, id, null);
-    if (run.acc) this.provider(this.account(run.acc)).interrupt(sid);
+    if (run.acc && !run.ending) this.provider(this.account(run.acc)).interrupt(sid);
   }
-  stopAll() { for (const id of [...this.runs.keys()]) this.interrupt(id); }
+  stopAll() { this.halts = (this.halts || 0) + 1; this.night.stop(); for (const [id, r] of [...this.runs]) if (!r.stopped || r.now) this.interrupt(id); }
 
   /** Shortly before its limit the account writes a note itself. The protocol always exists regardless. */
   async maybeNote(s, acc) {
@@ -396,10 +447,10 @@ class Engine extends EventEmitter {
       if (due || now - (a.checked || 0) > POLL_MS) this.refresh(a).catch(() => {});
     }
     for (const s of this.sessions.values()) {
-      if (s.state !== 'waiting' || this.runs.has(s.id) || !this.config.autoResume) continue;
+      if (s.state !== 'waiting' || this.runs.has(s.id) || !(this.config.autoResume || (this.night.d.on && this.night.current()?.sid === s.id))) continue;
       const r = s.duo?.on && s.step && s.duo[s.step.at], a = r && this.account(r.acc);
       if (a && !this.config.autoSwitch && (a.enabled === false || a.loggedIn === false || limits.limitedUntil(this.usage[a.id], r.model ?? a.model))) continue; // without switching, this step has to wait for its own account
-      const next = limits.nextAccount(this.accounts, this.usage, { strategy: this.config.strategy });
+      const next = limits.nextAccount(this.pool(s), this.usage, { strategy: this.config.strategy });
       if (next) { if (limits.limitedUntil(this.usage[s.acc], this.modelFor(s, this.account(s.acc) || next))) s.acc = next.id; this.turn(s, this.list(s).find(e => e.id === s.pending), 'limit').catch(e => this.fail(s, e)); }
     }
     for (const x of this.tasks) if (x.enabled && x.next && x.next <= now) this.runTask(x).catch(e => this.emit('ui', 'toast', { level: 'error', text: `${x.name}: ${e.message}` }));

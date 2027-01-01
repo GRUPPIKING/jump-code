@@ -6,6 +6,10 @@ import { Pane, tabs, termData } from './pane.js';
 import { Settings, Plugins, Projects, Library, Tasks, Archive, AddAccount, Skills } from './pages.js';
 import { Season } from './season.js';
 import { Report } from './phone.js';
+import { Rewind } from './rewind.js';
+import { BattlePage } from './battle.js';
+import { NightPage } from './night.js';
+import { WrappedPage } from './wrapped.js';
 
 function Header({ s }) {
   const [edit, setEdit] = useState(false), a = acc(s?.acc), c = s?.context, pct = c?.max ? Math.min(100, Math.round(c.used / c.max * 100)) : null;
@@ -21,7 +25,7 @@ function Waiting({ s }) {
 }
 function Session({ s }) {
   const o = S.open[s.id], todo = o?.events.find(e => e.type === 'todo'), busy = ['running', 'asking'].includes(s.state), finish = s.state === 'idle' && S.finishes.get(s.id);
-  return html`<main class=${'sess' + (finish ? ' ready' : '')}>${finish && html`<${FinishScreen} sid=${s.id} key=${finish} />`}<${Season} ai=${acc(s.acc)?.provider} target=".dock > :not(.perch)" /><${Transcript} sid=${s.id} key=${s.id} /><div class="dock"><${Perch} a=${acc(s.acc)} busy=${s.state === 'running'} />${o?.asks.map(a => html`<${Ask} key=${a.id} sid=${s.id} a=${a} />`)}${s.state === 'waiting' && html`<${Waiting} s=${s} />`}${todo?.items?.length > 0 && html`<${Todo} items=${todo.items} busy=${busy} />`}${s.queue?.length > 0 && html`<div class="queue">${s.queue.map(q => html`<span class="chip"><${Icon} n="clock" s=${13} /><span class="ell">${q.text}</span><button aria-label="Remove" onClick=${() => run('unqueue', s.id, q.qid)}><${Icon} n="x" s=${12} /></button></span>`)}</div>`}<${Composer} s=${s} /></div></main>`;
+  return html`<main class=${'sess' + (finish ? ' ready' : '')}>${finish && html`<${FinishScreen} sid=${s.id} key=${finish} />`}<${Season} ai=${acc(s.acc)?.provider} target=".dock > :not(.perch)" /><${Transcript} sid=${s.id} key=${s.id} /><div class="dock"><${Perch} a=${acc(s.acc)} busy=${s.state === 'running'} />${o?.asks.map(a => html`<${Ask} key=${a.id} sid=${s.id} a=${a} />`)}${s.state === 'waiting' && html`<${Waiting} s=${s} />`}${todo?.items?.length > 0 && html`<${Todo} items=${todo.items} busy=${busy} />`}${s.queue?.length > 0 && html`<div class="queue">${s.queue.map(q => html`<span class="chip"><${Icon} n="clock" s=${13} /><span class="ell">${q.text}</span>${S.night && html`<button class="now" title="Send now" onClick=${() => run('sendNow', s.id, q.qid)}><${Icon} n="zap" s=${12} />Send now</button>`}<button aria-label="Remove" onClick=${() => run('unqueue', s.id, q.qid)}><${Icon} n="x" s=${12} /></button></span>`)}</div>`}<${Composer} s=${s} /></div></main>`;
 }
 function clearFinish(sid) {
   if (S.finishes.delete(sid)) set();
@@ -74,23 +78,23 @@ class Guard extends Component {
   componentDidUpdate(p) { if (this.state.e && p.k !== this.props.k) this.setState({ e: null }); }
   render({ children }, { e }) { return e ? html`<main class="page"><div class="nothing"><p>${t`Something went wrong here: ${e.message}`}</p><button class="btn" onClick=${() => this.setState({ e: null })}>Try again</button></div></main>` : children; }
 }
-const PAGES = { skills: Skills, settings: Settings, plugins: Plugins, projects: Projects, library: Library, tasks: Tasks, archive: Archive, home: Home };
+const PAGES = { skills: Skills, settings: Settings, plugins: Plugins, projects: Projects, library: Library, tasks: Tasks, archive: Archive, home: Home, battle: BattlePage, night: NightPage, wrapped: WrappedPage };
 /** Phone only: the PC does not answer, or it no longer knows this phone. */
 const Offline = () => html`<div class="offline" role="status"><${Icon} n="triangle-alert" s=${15} /><span>${S.offline === 'unknown' ? t('This PC does not know the phone any more. Please connect it again.') : t('No connection to your PC. Trying again …')}</span>${S.offline === 'unknown' && html`<button class="btn s" onClick=${() => run('forget')}>Connect again</button>`}</div>`;
 function App() {
   const v = S.view, s = v.page === 'session' ? S.sessions[v.id] : null, P = PAGES[v.page] || Home;
   useEffect(() => { theme(acc(s ? s.acc : S.draft.acc)?.provider || 'none'); });
   return html`<div class=${'app' + (S.config.sidebar ? '' : ' slim') + (S.config.animations === false ? ' still' : '')}>${S.config.sidebar && html`<${Sidebar} />`}<div class="body"><${Header} s=${s} />${S.offline && html`<${Offline} />`}<div class="main"><${Guard} k=${JSON.stringify(v)}>${s ? html`<${Session} s=${s} key=${s.id} />` : html`<${P} key=${v.page} />`}</${Guard}>${s && S.pane && html`<${Pane} s=${s} />`}</div></div>
-    ${S.search && html`<${Search} />`}${S.adding && html`<${AddAccount} />`}${S.report && html`<${Report} />`}${S.confirm && html`<${Dialog} title=${S.confirm.title} onClose=${() => set({ confirm: null })} foot=${html`<button class="btn" onClick=${() => set({ confirm: null })}>Cancel</button><button class="btn danger pri" autofocus onClick=${() => { const c = S.confirm; set({ confirm: null }); c.go(); }}>${S.confirm.yes}</button>`}><p>${S.confirm.text}</p></${Dialog}>`}
+    ${S.search && html`<${Search} />`}${S.adding && html`<${AddAccount} />`}${S.report && html`<${Report} />`}${S.rewind && html`<${Rewind} key=${S.rewind.id} />`}${S.confirm && html`<${Dialog} title=${S.confirm.title} onClose=${() => set({ confirm: null })} foot=${html`<button class="btn" onClick=${() => set({ confirm: null })}>Cancel</button><button class="btn danger pri" autofocus onClick=${() => { const c = S.confirm; set({ confirm: null }); c.go(); }}>${S.confirm.yes}</button>`}><p>${S.confirm.text}</p></${Dialog}>`}
     ${S.finishNotice && S.config.notify && html`<${FinishBanner} notice=${S.finishNotice} />`}
     <div class="toasts" role="status">${S.toasts.map(x => html`<div key=${x.id} class=${'toast t-' + x.level}><${Icon} n=${x.level === 'error' ? 'triangle-alert' : x.level === 'switch' ? 'refresh-cw' : 'check'} s=${16} /><span>${x.text}</span></div>`)}</div></div>`;
 }
 
 // ---------- Events from the main process ----------
 const H = {
-  accounts: d => set({ accounts: d }), plugins: d => { set({ plugins: d }); skills(); }, sessions: d => set({ sessions: Object.fromEntries(d.map(s => [s.id, s])) }), changed: id => { if (S.view.id === id) openSession(id); else delete S.open[id]; }, projects: d => set({ projects: d }), tasks: d => set({ tasks: d }),
+  accounts: d => set({ accounts: d }), plugins: d => { set({ plugins: d }); skills(); }, sessions: d => set({ sessions: Object.fromEntries(d.map(s => [s.id, s])) }), changed: id => { if (S.view.id === id || (S.view.page === 'battle' && S.sessions[id]?.battle?.id === S.view.id)) openSession(id); else delete S.open[id]; }, projects: d => set({ projects: d }), tasks: d => set({ tasks: d }),
   config: d => { document.documentElement.dataset.theme = d.theme; set({ config: d.config }); },
-  session: d => { S.sessions[d.id] = d; if (d.state !== 'idle') { clearFinish(d.id); if (S.finishNotice?.sid === d.id) set({ finishNotice: null }); } const o = S.open[d.id]; if (o && !['running', 'asking'].includes(d.state)) { o.live.clear(); o.status = null; o.asks = []; } if (S.view.id === d.id && d.unread && document.hasFocus()) { d.unread = false; run('update', d.id, { unread: false }); } set(); },
+  session: d => { S.sessions[d.id] = d; if (d.state !== 'idle') { clearFinish(d.id); if (S.finishNotice?.sid === d.id) set({ finishNotice: null }); } const o = S.open[d.id]; if (o && !['running', 'asking'].includes(d.state)) { o.live.clear(); o.status = null; o.asks = []; } if ((S.view.id === d.id || (S.view.page === 'battle' && S.view.id === d.battle?.id)) && d.unread && document.hasFocus()) { d.unread = false; run('update', d.id, { unread: false }); } set(); },
   removed: id => { clearFinish(id); if (S.finishNotice?.sid === id) set({ finishNotice: null }); delete S.sessions[id]; delete S.open[id]; set(); },
   event: ({ sid, ev }) => { const o = S.open[sid]; if (!o) return; const i = o.events.findIndex(e => e.id === ev.id); o.events = i < 0 ? [...o.events, ev] : o.events.map((e, n) => n === i ? ev : e); o.live.delete(ev.id); o.status = null; o.rev = (o.rev || 0) + 1; set(); },
   delta: d => { const o = S.open[d.sid]; if (!o) return; const l = o.live.get(d.id); o.live.set(d.id, { kind: d.kind, text: (l?.text || '') + d.text }); set(); },
@@ -98,8 +102,9 @@ const H = {
   commands: d => { const o = S.open[d.sid]; if (o) { o.commands = d.commands; set(); } },
   ask: d => { const o = S.open[d.sid]; if (o && !o.asks.some(a => a.id === d.ask.id)) o.asks = [...o.asks, d.ask]; sound('ask'); set(); },
   answered: d => { const o = S.open[d.sid]; if (o) { o.asks = o.asks.filter(a => a.id !== d.id); set(); } },
-  finished: d => { if (d.state === 'idle') { sound('done'); S.finishes.set(d.sid, S.sessions[d.sid]?.stop?.ts || Date.now());
+  finished: d => { if (d.state === 'idle') { sound('done'); const b = S.sessions[d.sid]?.battle; if (!b || b.picked) S.finishes.set(d.sid, S.sessions[d.sid]?.stop?.ts || Date.now());
     set({ finishNotice: S.config.notify && document.hasFocus() ? d : null }); } }, switched: d => { sound('switch'); toast(d.reason === 'auth' ? t`${d.from?.name || 'AI'} is signed out. ${d.to.name} takes over.` : t`${d.from?.name || 'AI'} is empty. ${d.to.name} takes over.`, 'switch'); },
+  night: d => set({ night: d }), nightDone: d => { sound('huge'); toast(t`The night shift is finished: ${d.done} of ${d.all} tasks done`); }, page: p => go({ page: p }),
   reset: celebrate, login: d => { S.login = { ...S.login, [d.id]: { ...S.login[d.id], ...d } }; set(); }, term: termData, phone: d => set({ phones: d }), link: d => set({ offline: d.online ? null : d.code || 'offline' }), toast: d => toast(d.text, d.level), goto: id => { const s = S.sessions[id]; if (s) set({ tab: s.kind }); go({ page: 'session', id }); },
 };
 window.jump.on((type, d) => H[type]?.(d));

@@ -10,6 +10,7 @@ Only the [latest release](https://github.com/GRUPPIKING/jump-code/releases/lates
 
 - It starts the official programs of the AI providers on your PC. They can read and change files and run commands, limited by the permission mode you choose.
 - Passwords and sign-in tokens stay with those programs. Jump Code does not read or store them.
+- For Rewind, Jump Code keeps copies of changed project files in `%USERPROFILE%\.jumpcode\rewind`. They never leave the PC and are deleted after 30 days. Files that your `.gitignore` excludes are not copied. You can turn this off under Settings → General.
 - API keys that you type in are encrypted with your Windows account.
 - PC control can be turned off in the settings. `Ctrl+Alt+Esc` stops everything.
 - There is no telemetry and no server of our own.

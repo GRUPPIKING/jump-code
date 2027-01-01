@@ -42,7 +42,7 @@ function open() {
   win.on('resize', remember); win.on('move', remember);
   // While something runs or waits for a limit, Jump Code stays in the background. Otherwise closing quits the app.
   win.on('close', e => {
-    const busy = [...engine.sessions.values()].some(s => ['running', 'asking', 'waiting'].includes(s.state)) || engine.tasks.some(x => x.enabled) || engine.config.phone;
+    const busy = [...engine.sessions.values()].some(s => ['running', 'asking', 'waiting'].includes(s.state)) || engine.tasks.some(x => x.enabled) || engine.night.d.on || engine.config.phone;
     if (quitting || !busy) { quitting = true; return; }
     e.preventDefault(); win.hide(); makeTray();
     notify(t('Jump Code keeps running'), engine.config.phone ? t('Your phone can still reach this PC. Quit with the icon next to the clock.') : t('Your sessions and scheduled tasks run in the background. Quit with the icon next to the clock.'));
@@ -94,7 +94,7 @@ const cwdOf = sid => engine.get(sid).cwd;
 
 const api = {
   i18n: () => current(),
-  state: () => ({ config: engine.config, theme: theme(), accounts: engine.publicAccounts(), sessions: [...engine.sessions.values()], projects: engine.projects, tasks: engine.tasks, plugins: plugins.list(), version: app.getVersion(), user: engine.config.name || require('os').userInfo().username }),
+  state: () => ({ config: engine.config, theme: theme(), accounts: engine.publicAccounts(), sessions: [...engine.sessions.values()], projects: engine.projects, tasks: engine.tasks, plugins: plugins.list(), version: app.getVersion(), user: engine.config.name || require('os').userInfo().username, night: engine.night.d }),
   missed: () => { uiReady = true; return missed.splice(0); },
   config(p) {
     for (const [k, v] of Object.entries(p)) if (k in engine.config || k === 'autostart') engine.config[k] = v;
@@ -106,7 +106,14 @@ const api = {
   },
   // Sessions
   create: o => engine.create(o), send: (id, m) => engine.send(id, m), open: id => engine.open(id), update: (id, p) => engine.update(id, p), remove: id => engine.remove(id),
-  answer: (sid, aid, a) => engine.answer(sid, aid, a), interrupt: id => engine.interrupt(id), stopAll: () => engine.stopAll(), resume: id => engine.resume(id), unqueue: (id, q) => engine.unqueue(id, q),
+  answer: (sid, aid, a) => engine.answer(sid, aid, a), interrupt: id => engine.interrupt(id), stopAll: () => engine.stopAll(), resume: id => engine.resume(id), unqueue: (id, q) => engine.unqueue(id, q), sendNow: (id, q) => engine.sendNow(id, q),
+  rewindPlan: (id, e) => engine.rewindPlan(id, e), rewind: (id, e, paths) => engine.rewind(id, e, paths), rewindUndo: (id, e) => engine.rewindUndo(id, e),
+  battle: o => engine.battle.start(o), battlePick: id => engine.battle.pick(id),
+  battleOpen: id => { const f = path.join(cwdOf(id), 'index.html'); return shell.openPath(fs.existsSync(f) ? f : cwdOf(id)); },
+  nightSave: x => engine.night.save(x), nightRemove: id => engine.night.remove(id), nightOrder: ids => engine.night.order(ids), nightMode: m => engine.night.mode(m), nightClear: () => engine.night.clear(), nightStart: () => engine.night.start(), nightStop: () => engine.night.stop(),
+  wrapped: y => engine.wrapped(y || null),
+  async saveImage(buf, name) { const r = await dialog.showSaveDialog(win, { defaultPath: path.join(app.getPath('pictures'), path.basename(String(name))), filters: [{ name: 'PNG', extensions: ['png'] }] }); if (r.canceled) return null; fs.writeFileSync(r.filePath, Buffer.from(buf)); return r.filePath; },
+  copyImage: buf => clipboard.writeImage(require('electron').nativeImage.createFromBuffer(Buffer.from(buf))),
   protocol: id => engine.protocol(id), search: q => engine.search(String(q || '')),
   // Accounts
   refresh: id => id ? engine.refresh(engine.account(id)).then(() => {}) : Promise.allSettled(engine.accounts.map(a => engine.refresh(a))).then(() => {}),
@@ -166,10 +173,11 @@ function wire() {
     const away = !win || win.isDestroyed() || !win.isFocused();
     if (type === 'reset' && away) notify(t`${d.account.name} is back to full!`, d.label.split(' · ').map(x => t(x)).join(' · '));
     if (type === 'switched') { if (away) notify(t('Account switched'), `${d.title}: ${d.from?.name || 'AI'} → ${d.to.name}`); }
+    if (type === 'nightDone' && away) notify(t('The night shift is finished'), t`${d.done} of ${d.all} tasks done`, () => emit('page', 'night'));
     if (type === 'ask' && away) notify(t('Jump Code needs you'), `${d.title}: ${d.ask.title || t('Answer a question')}`, () => emit('goto', d.sid));
     if (type === 'finished' && away) notify(d.title, d.state === 'waiting' ? t('All accounts are empty. It continues by itself.') : d.state === 'error' ? t('Something went wrong.') : 'FINISHED', () => emit('goto', d.sid));
-    if (type === 'session') {
-      const busy = engine.runs.size > 0 || [...engine.sessions.values()].some(s => s.state === 'waiting');
+    if (type === 'session' || type === 'night') {
+      const busy = engine.runs.size > 0 || engine.night.d.on || [...engine.sessions.values()].some(s => s.state === 'waiting');
       if (busy && blocker === null) blocker = powerSaveBlocker.start('prevent-app-suspension');
       if (!busy && blocker !== null) { powerSaveBlocker.stop(blocker); blocker = null; }
     }

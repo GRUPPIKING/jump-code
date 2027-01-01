@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.6.0
+
+New
+- Send now: write while the AI works and press “Send now” (Ctrl+Enter). It pauses, reads your message and goes on with it. Waiting messages can be sent right away too
+- Rewind: put the files of your project back to how they were before a message. What you changed yourself stays, everything can be taken back, and your own Git is not touched. Needs Git on the PC, the copies stay there and are deleted after 30 days
+- Battle: two AIs get the same task, each in its own copy of the folder. Compare the results and pick the winner, only its changes reach your files
+- Night shift: a list of tasks that is worked through one after the other, with a report in the morning. When all accounts are empty it waits for the reset
+- Jump Wrapped: your year with the AIs as a picture to share, without account names or chats
+- The whole app now also speaks Spanish, French, Italian, Polish, Portuguese and Turkish
+
+Fixed
+- Messages that waited in line were lost when a session had to wait for a reset twice
+
 ## 1.5.0
 
 New

@@ -1,7 +1,7 @@
 // Same rules as src/main/i18n.js. Text written directly in html`` templates is translated by localize(),
 // strings inside JavaScript expressions use t().
 export const { lang, dict } = await window.jump.call('i18n');
-export const locale = { en: 'en-GB', de: 'de-DE' }[lang] || lang;
+export const locale = { en: 'en-GB', de: 'de-DE', pt: 'pt-BR' }[lang] || lang;
 export function t(s, ...v) {
   if (typeof s === 'string') return dict[s] ?? s;
   const key = s.reduce((a, x, i) => a + `{${i - 1}}` + x);
